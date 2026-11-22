@@ -102,7 +102,14 @@ public sealed class TileModel
         if (IsButton && Action is "pc:volume.up" or "pc:volume.down" && Trigger == "tap") Trigger = "repeat";
         // Stumm-Tasten leuchten von selbst nach dem Zustand, den sie umschalten (auch ältere Tasten ohne Quelle)
         if (IsButton && Source == null)
-            Source = Action switch { "pc:mute.toggle" => "pc:mute", "pc:mic.toggle" => "pc:mic_mute", _ => null };
+            Source = Action switch
+            {
+                "pc:mute.toggle" => "pc:mute",
+                "pc:mic.toggle" => "pc:mic_mute",
+                "pc:monitor.input.usbc2" or "pc:monitor.preset.usbc2-wide" => "pc:monitor_usbc2",
+                "pc:monitor.input.hdmi1" or "pc:monitor.preset.hdmi1-169" => "pc:monitor_hdmi1",
+                _ => null,
+            };
         if (IsCalendar || IsRadio) { Source = null; Format = null; Max = null; }
         if (IsChart) { if (Span is null or < 10) Span = 120; if (Span > 86400) Span = 86400; } else Span = null;
         if (IsRadio) { Trigger = "tap"; Action ??= "pc:radio.toggle"; HoldMs = null; }

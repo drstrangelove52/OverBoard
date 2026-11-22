@@ -116,7 +116,7 @@ internal static class Cli
                 var tile = config.Pages[p].Tiles[t];
                 var where = $"Seite {p + 1}, Kachel {t + 1}";
                 if (tile.Action != null && !known.Contains(tile.Action)) warnings.Add($"{where}: Aktion '{tile.Action}' ist unbekannt (siehe --list-actions)");
-                if (tile.Source is { } s && s.StartsWith("pc:", StringComparison.Ordinal) && s is not ("pc:volume" or "pc:mute" or "pc:mic_mute" or "pc:cpu" or "pc:ram" or "pc:net_down" or "pc:net_up"))
+                if (tile.Source is { } s && s.StartsWith("pc:", StringComparison.Ordinal) && s is not ("pc:volume" or "pc:mute" or "pc:mic_mute" or "pc:monitor_usbc2" or "pc:monitor_hdmi1" or "pc:cpu" or "pc:ram" or "pc:net_down" or "pc:net_up"))
                     warnings.Add($"{where}: PC-Wert '{s}' ist unbekannt (siehe --list-sources)");
             }
 
@@ -155,6 +155,8 @@ internal static class Cli
         Console.WriteLine("pc:mic_mute\tMikrofon stumm (on/off)\tonoff");
         Console.WriteLine("pc:cpu\tCPU-Auslastung in Prozent\tpercent");
         Console.WriteLine("pc:ram\tBelegter Arbeitsspeicher in Prozent\tpercent");
+        Console.WriteLine("pc:monitor_usbc2\tMonitor-Quelle USBC2 aktiv (on/off)\tonoff");
+        Console.WriteLine("pc:monitor_hdmi1\tMonitor-Quelle HDMI1 aktiv (on/off)\tonoff");
         Console.WriteLine("pc:net_down\tNetzwerk: Download in Mbit/s\tmbit");
         Console.WriteLine("pc:net_up\tNetzwerk: Upload in Mbit/s\tmbit");
         Console.WriteLine();

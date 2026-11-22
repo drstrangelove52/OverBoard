@@ -17,6 +17,8 @@ public sealed class AgentCore : IDisposable
         Platform.StateChanged += (id, value) => Link.SendState(id, value);
         Radio = new RadioService { Send = line => Link.Send(line) };
         Platform.AwayChanged += away => Link.Send(Protocol.Pc(away));   // das Gerät schaltet danach sein Display (Einstellung "Energiesparen")
+        MonitorState = new MonitorWatcher(Platform.Monitor, () => Platform.IsAway, () => Link.IsConnected, (id, value) => Link.SendState(id, value));
+        MonitorState.Start();
         Link.ActionReceived += id => Task.Run(() => Run(id));   // nicht auf dem Lesethread: er muss weiter Nachrichten annehmen
         Link.ConnectionChanged += (connected, _) =>
         {
@@ -24,6 +26,7 @@ public sealed class AgentCore : IDisposable
             RefreshCalendarSoon();
             Radio.OnDeviceConnected();
             foreach (var (id, value) in Platform.GetStates()) Link.SendState(id, value);   // nach hello einmal alles
+            MonitorState.Resend();
             Link.Send(Protocol.Pc(Platform.IsAway));
             Task.Run(async () => await PushCredentialsAsync());                      // Home-Assistant-Zugang ans Gerät
         };
@@ -86,6 +89,9 @@ public sealed class AgentCore : IDisposable
 
     /// <summary>Radio-Player: Senderliste, Wiedergabe, Titel.</summary>
     public RadioService Radio { get; }
+
+    /// <summary>Meldet die aktive Monitor-Quelle ans Gerät (Tasten leuchten).</summary>
+    public MonitorWatcher MonitorState { get; }
 
     public IPlatform Platform { get; }
     public DeviceLink Link { get; }
@@ -169,7 +175,10 @@ public sealed class AgentCore : IDisposable
                 if (builtin.Vcp is { } steps)
                 {
                     foreach (var step in steps)
+                    {
                         if (!Platform.Monitor.SetVcp(step.Code, step.Value)) return false;   // bei einem Fehler nicht weitermachen
+                        MonitorState.Applied(step.Code, step.Value);
+                    }
                     return true;
                 }
             }
@@ -205,6 +214,7 @@ public sealed class AgentCore : IDisposable
     public void Dispose()
     {
         _cts.Cancel();
+        MonitorState.Dispose();
         Radio.Dispose();
         Link.Dispose();
         Platform.Dispose();

@@ -327,6 +327,8 @@ public partial class EditorWindow : Window
         ("volume", "Lautstärke", "Volume", "percent"),
         ("mute", "Stumm", "Muted", "onoff"),
         ("mic_mute", "Mikrofon stumm", "Microphone muted", "onoff"),
+        ("monitor_usbc2", "Monitor: Quelle USBC2 aktiv", "Monitor: input USBC2 active", "onoff"),
+        ("monitor_hdmi1", "Monitor: Quelle HDMI1 aktiv", "Monitor: input HDMI1 active", "onoff"),
         ("cpu", "CPU-Auslastung", "CPU load", "percent"),
         ("ram", "Arbeitsspeicher", "Memory", "percent"),
         ("net_down", "Netzwerk: Download", "Network: download", "mbit"),
@@ -356,6 +358,8 @@ public partial class EditorWindow : Window
     {
         "pc:mute.toggle" => "pc:mute",
         "pc:mic.toggle" => "pc:mic_mute",
+        "pc:monitor.input.usbc2" or "pc:monitor.preset.usbc2-wide" => "pc:monitor_usbc2",
+        "pc:monitor.input.hdmi1" or "pc:monitor.preset.hdmi1-169" => "pc:monitor_hdmi1",
         _ => null,
     };
 
@@ -389,6 +393,8 @@ public partial class EditorWindow : Window
             new("pc:volume", T("PC: Lautstärke", "PC: volume"), S("volume"), "%", ""),
             new("pc:mute", T("PC: Stumm", "PC: muted"), S("mute"), "", ""),
             new("pc:mic_mute", T("PC: Mikrofon stumm", "PC: microphone muted"), S("mic_mute"), "", ""),
+            new("pc:monitor_usbc2", T("Monitor: Quelle USBC2 aktiv", "Monitor: input USBC2 active"), S("monitor_usbc2"), "", ""),
+            new("pc:monitor_hdmi1", T("Monitor: Quelle HDMI1 aktiv", "Monitor: input HDMI1 active"), S("monitor_hdmi1"), "", ""),
             new("pc:cpu", T("PC: CPU-Auslastung", "PC: CPU load"), S("cpu"), "%", ""),
             new("pc:ram", T("PC: Arbeitsspeicher", "PC: memory"), S("ram"), "%", ""),
             new("pc:net_down", T("PC: Netzwerk Download", "PC: network download"), S("net_down"), "Mbit/s", ""),
@@ -682,7 +688,7 @@ public partial class EditorWindow : Window
             if (ActionBox.SelectedItem is not ActionChoice c) return;
             t.Action = c.Id;
             // Stumm-Tasten leuchten von selbst nach dem Zustand, den sie umschalten; bei anderen Aktionen fällt er wieder weg
-            if (t.IsButton && !_advTiles.Contains(t) && (string.IsNullOrWhiteSpace(t.Source) || t.Source is "pc:mute" or "pc:mic_mute"))
+            if (t.IsButton && !_advTiles.Contains(t) && (string.IsNullOrWhiteSpace(t.Source) || t.Source is "pc:mute" or "pc:mic_mute" or "pc:monitor_usbc2" or "pc:monitor_hdmi1"))
                 t.Source = AutoSource(c.Id);
             // Lauter und Leiser: bei gedrückt gehaltener Taste weiter ändern
             if (c.Id is "pc:volume.up" or "pc:volume.down" && t.EffectiveTrigger is "none" or "tap")
