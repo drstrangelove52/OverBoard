@@ -166,6 +166,12 @@ public sealed class AgentCore : IDisposable
             {
                 if (builtin.Keys != null) return Platform.SendKeys(builtin.Keys);
                 if (builtin.System != null) return Platform.SystemCommand(builtin.System);
+                if (builtin.Vcp is { } steps)
+                {
+                    foreach (var step in steps)
+                        if (!Platform.Monitor.SetVcp(step.Code, step.Value)) return false;   // bei einem Fehler nicht weitermachen
+                    return true;
+                }
             }
 
             var action = Actions.Find(id);

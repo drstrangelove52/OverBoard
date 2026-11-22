@@ -6,6 +6,9 @@ namespace OverBoardAgent.Platform;
 /// </summary>
 public interface IPlatform : IDisposable
 {
+    /// <summary>Monitor per DDC/CI (Bildformat, Eingang).</summary>
+    IMonitorControl Monitor { get; }
+
     /// <summary>Ein Zustand hat sich geändert (id wie im Protokoll: volume, mute, mic_mute; Wert als Text).</summary>
     event Action<string, string>? StateChanged;
 

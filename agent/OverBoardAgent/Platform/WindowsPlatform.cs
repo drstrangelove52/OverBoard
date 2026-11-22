@@ -68,6 +68,8 @@ public sealed class WindowsPlatform : IPlatform
         }
     }
 
+    public IMonitorControl Monitor { get; } = new DdcMonitor();
+
     public event Action<string, string>? StateChanged;
     public event Action<bool>? AwayChanged;
 

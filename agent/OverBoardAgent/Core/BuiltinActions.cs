@@ -4,7 +4,8 @@ namespace OverBoardAgent.Core;
 /// <param name="Keys">Tastenkombination, die gesendet wird (oder null).</param>
 /// <param name="System">Systembefehl der Plattform (oder null). Beide null: von Hand in AgentCore umgesetzt.</param>
 /// <param name="Confirm">Gefährlich (z. B. Herunterfahren): der Editor stellt die Taste auf "Antippen und bestätigen".</param>
-public sealed record BuiltinAction(string Id, string De, string En, string? Keys = null, string? System = null, bool Confirm = false);
+/// <param name="Vcp">Monitor-Einstellungen per DDC/CI: MCCS-Code und Wert, der Reihe nach gesetzt (oder null).</param>
+public sealed record BuiltinAction(string Id, string De, string En, string? Keys = null, string? System = null, bool Confirm = false, (byte Code, uint Value)[]? Vcp = null);
 
 public static class BuiltinActions
 {
@@ -24,6 +25,18 @@ public static class BuiltinActions
         new("radio.toggle", "Radio: Start / Stopp", "Radio: play / stop"),
         new("radio.next", "Radio: nächster Sender", "Radio: next station"),
         new("radio.prev", "Radio: vorheriger Sender", "Radio: previous station"),
+        // Monitor (DDC/CI). Werte des Philips 49B2U6900: Bildformat = MCCS 0x86, ermittelt am Gerät durch Vergleich mit SmartControl.
+        new("monitor.format.wide", "Monitor: Bildformat Wide", "Monitor: picture format Wide", Vcp: [(0x86, 8)]),
+        new("monitor.format.169", "Monitor: Bildformat 16:9", "Monitor: picture format 16:9", Vcp: [(0x86, 4)]),
+        new("monitor.format.43", "Monitor: Bildformat 4:3", "Monitor: picture format 4:3", Vcp: [(0x86, 2)]),
+        new("monitor.format.11", "Monitor: Bildformat 1:1", "Monitor: picture format 1:1", Vcp: [(0x86, 1)]),
+        // Monitor-Eingang = MCCS 0x60. Gemessen am Philips 49B2U6900 mit SmartControl (HDMI1 = 0x11, USBC2 = 0x16).
+        // Weitere Quellen (DP1, HDMI2, USBC1) sind noch nicht gemessen und fehlen deshalb.
+        new("monitor.input.hdmi1", "Monitor: Quelle HDMI1", "Monitor: input HDMI1", Vcp: [(0x60, 0x11)]),
+        new("monitor.input.usbc2", "Monitor: Quelle USBC2", "Monitor: input USBC2", Vcp: [(0x60, 0x16)]),
+        // Kombinationen: erst die Quelle, dann das Bildformat (das Format gehört zur Quelle und gilt erst nach dem Umschalten)
+        new("monitor.preset.usbc2-wide", "Monitor: USBC2 mit Wide", "Monitor: USBC2 with Wide", Vcp: [(0x60, 0x16), (0x86, 8)]),
+        new("monitor.preset.hdmi1-169", "Monitor: HDMI1 mit 16:9", "Monitor: HDMI1 with 16:9", Vcp: [(0x60, 0x11), (0x86, 4)]),
         // Fenster
         new("desktop.show", "Desktop anzeigen", "Show desktop", Keys: "Win+D"),
         new("taskview", "Aufgabenansicht", "Task view", Keys: "Win+Tab"),
