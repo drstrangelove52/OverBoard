@@ -37,6 +37,11 @@ public static class BuiltinActions
         // Kombinationen: erst die Quelle, dann das Bildformat (das Format gehört zur Quelle und gilt erst nach dem Umschalten)
         new("monitor.preset.usbc2-wide", "Monitor: USBC2 mit Wide", "Monitor: USBC2 with Wide", Vcp: [(0x60, 0x16), (0x86, 8)]),
         new("monitor.preset.hdmi1-169", "Monitor: HDMI1 mit 16:9", "Monitor: HDMI1 with 16:9", Vcp: [(0x60, 0x11), (0x86, 4)]),
+        // Monitor-Netz = MCCS 0xD6 (am Philips 49B2U6900 gemessen): 1 = an, 4 = Standby, 5 = ganz aus.
+        // Standby lässt sich per 1 wieder wecken. Bei "ganz aus" antwortet der Monitor nicht mehr, wieder an nur mit dem Einschaltknopf.
+        new("monitor.power.on", "Monitor: einschalten (aus Standby)", "Monitor: power on (from standby)", Vcp: [(0xD6, 1)]),
+        new("monitor.power.standby", "Monitor: Standby", "Monitor: standby", Vcp: [(0xD6, 4)]),
+        new("monitor.power.off", "Monitor: ganz ausschalten", "Monitor: power off", Confirm: true, Vcp: [(0xD6, 5)]),
         // Fenster
         new("desktop.show", "Desktop anzeigen", "Show desktop", Keys: "Win+D"),
         new("taskview", "Aufgabenansicht", "Task view", Keys: "Win+Tab"),
