@@ -27,6 +27,7 @@ typedef struct {
     uint16_t hold_ms;        // Haltedauer bei TRIG_HOLD in ms, 0 = globaler Wert
     const char *action;      // Aktion: NULL = HA-Entitaet umschalten, "pc:<id>" = Aktion auf dem PC (z. B. "pc:volume.up")
     uint32_t span_s;         // nur Verlauf: Zeitraum der Linie in Sekunden (die Linie hat 60 Punkte)
+    uint32_t color;          // Farbe 0xRRGGBB fuer Balken, Gluehen und Symbol, 0 = Akzentfarbe des Designs
 } tile_cfg_t;
 
 typedef struct {
@@ -35,6 +36,7 @@ typedef struct {
     const tile_cfg_t *tiles;
     int n_tiles;
     uint8_t rows;            // Reihen im Raster (1..6), 0 = Standard (4)
+    uint32_t color;          // Farbe der Seitentaste 0xRRGGBB, 0 = Akzentfarbe des Designs
 } page_cfg_t;
 
 typedef struct {

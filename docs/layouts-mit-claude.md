@@ -62,6 +62,7 @@ Prüfung ab, unbekannte Aktionen meldet sie als Hinweis.
 | `title` | Titel der Navigationstaste |
 | `icon` | Symbol der Navigationstaste |
 | `rows` | Reihen im Raster, 1 bis 6 (Standard 4). Je mehr Reihen, desto niedriger die Kacheln. |
+| `color` | Farbe der Seitentaste (`#RRGGBB`), z. B. `#FFC857`. Die aktive Seite glüht in dieser Farbe. Ohne Angabe gilt die Akzentfarbe des Designs. |
 | `tiles` | Kacheln, höchstens 48 |
 
 ### Raster
@@ -78,6 +79,7 @@ Prüfung ab, unbekannte Aktionen meldet sie als Hinweis.
 | `x`, `y`, `w`, `h` | Lage und Grösse im Raster |
 | `title` | Beschriftung |
 | `icon` | Symbol (siehe `--list-icons`) |
+| `color` | Farbe (`#RRGGBB`): Balken unten in der Kachel, Symbol und Wert. Eingeschaltete Tasten glühen vom Balken aus nach oben. Zusammengehörendes in einer Farbe halten (Energie grün/gelb, Licht gelb, Geräte blau, Audio rosa). Ohne Angabe gilt die Akzentfarbe des Designs. |
 | `source` | Datenquelle: Home-Assistant-Entität (`sensor.xyz`) oder PC-Wert (`pc:volume`) |
 | `format` | Darstellung bei `value` und `chart`: `power`, `kwh`, `status`, `onoff`, `text`, `percent`, `time`, `mbit` (Netzwerk in Mbit/s) |
 | `span` | Nur `chart`: Zeitraum der Linie in Sekunden (10 bis 86400, Standard 120). Die Linie hat 60 Punkte. |

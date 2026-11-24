@@ -7,6 +7,8 @@ int ui_entity_count(void);
 const char *ui_entity_id(int index);
 
 void ui_init(void);
+// Hintergrundbeleuchtung nach einem Firmware-Update (aus waehrend des Schreibens) wieder auf den passenden Wert setzen.
+void ui_restore_backlight(void);
 // Oberflaeche nach einer Konfigurationsaenderung neu aufbauen (Zustaende gehen bis zur naechsten Meldung verloren).
 void ui_reload(void);
 

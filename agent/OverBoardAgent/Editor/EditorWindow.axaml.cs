@@ -34,6 +34,8 @@ public partial class EditorWindow : Window
     private readonly TextBox[] _idleSrc = new TextBox[2];
     private readonly TextBox[] _idleDe = new TextBox[2];
     private readonly ComboBox[] _idleFmt = new ComboBox[2];
+    private readonly ColorPicker[] _idleColor = new ColorPicker[2];
+    private ColorPicker _tileColor = null!, _pageColor = null!;
     private readonly TextBlock[] _idleHead = new TextBlock[2];
     private TextBlock? _idleIntro;
 
@@ -78,6 +80,10 @@ public partial class EditorWindow : Window
         IconBox.ItemsSource = MdiIcons.Names;
         PageIcon.ItemsSource = MdiIcons.Names;
         IconPreview.FontFamily = IconFont;
+        _tileColor = new ColorPicker(c => EditTile("color", t => t.Color = c));
+        TileColorHost.Children.Add(_tileColor);
+        _pageColor = new ColorPicker(c => EditPage("pcol", p => p.Color = c));
+        PageColorHost.Children.Add(_pageColor);
         BuildIdleValues();
         BuildNav();
         ActionsPage.Init(core);
@@ -268,6 +274,10 @@ public partial class EditorWindow : Window
         DeletePageButton.Content = T("Seite löschen", "Delete page");
         PageTitleDeLabel.Text = T("Titel der Seite", "Page title");
         PageIconLabel.Text = T("Symbol der Seite", "Page icon");
+        PageColorLabel.Text = T("Farbe der Seitentaste", "Page button color");
+        ColorLabel.Text = T("Farbe (Balken, Glühen, Symbol)", "Color (bar, glow, icon)");
+        _tileColor.SetLabels(T("Standard", "Default"));
+        _pageColor.SetLabels(T("Standard", "Default"));
         PageRowsLabel.Text = T("Reihen auf dieser Seite", "Rows on this page");
         AddLabel.Text = Strings.Get("ed.add");
         AddValueButton.Content = Strings.Get("ed.add.value");
@@ -317,6 +327,7 @@ public partial class EditorWindow : Window
             _idleHead[i].Text = T($"Wert {i + 1} unter der Uhr", $"Value {i + 1} below the clock");
             _idleSrc[i].Watermark = T("Quelle, z. B. sensor.xyz (leer = nicht anzeigen)", "Source, e.g. sensor.xyz (empty = hidden)");
             _idleDe[i].Watermark = T("Titel", "Title");
+            _idleColor[i].SetLabels(T("Standard", "Default"));
         }
         _idleIntro!.Text = T("Im Ruhemodus werden unter der Uhr bis zu zwei Werte angezeigt.", "In idle mode up to two values are shown below the clock.");
     }
@@ -432,6 +443,8 @@ public partial class EditorWindow : Window
             IdleValuesPanel.Children.Add(row);
             IdleValuesPanel.Children.Add(_idleDe[i]);
             IdleValuesPanel.Children.Add(_idleFmt[i]);
+            _idleColor[i] = new ColorPicker(_ => ApplyIdleValues());
+            IdleValuesPanel.Children.Add(_idleColor[i]);
             _idleSrc[i].TextChanged += (_, _) => ApplyIdleValues();
             _idleDe[i].TextChanged += (_, _) => ApplyIdleValues();
             _idleFmt[i].SelectionChanged += (_, _) => ApplyIdleValues();
@@ -462,6 +475,7 @@ public partial class EditorWindow : Window
                 Title = new LText(_idleDe[i].Text ?? "", _idleDe[i].Text ?? ""),
                 Format = fmt,
                 Max = old?.Max,
+                Color = _idleColor[i].Value,
             });
         }
         _cfg.Idle.Values = list;
@@ -947,6 +961,7 @@ public partial class EditorWindow : Window
             PageTitleDe.Text = p.Title.Get(_cfg.Language);
             PageIcon.Text = p.Icon ?? "";
             PageRows.Value = p.Rows;
+            _pageColor.Set(p.Color);
             DeletePageButton.IsEnabled = _cfg.Pages.Count > 1;
             AddPageButton.IsEnabled = _cfg.Pages.Count < ConfigValidator.MaxPages;
         }
@@ -981,6 +996,7 @@ public partial class EditorWindow : Window
                 _idleSrc[i].Text = v?.Source ?? "";
                 _idleDe[i].Text = v?.Title.Get(_cfg.Language) ?? "";
                 _idleFmt[i].SelectedIndex = v != null ? Array.IndexOf(FormatIds, v.Format) : 0;
+                _idleColor[i].Set(v?.Color);
             }
         }
         finally { _suppress = false; }
@@ -999,6 +1015,7 @@ public partial class EditorWindow : Window
             TypeBox.SelectedIndex = t.IsButton ? 1 : t.IsCalendar ? 2 : t.IsRadio ? 3 : t.IsChart ? 4 : 0;
             TitleDe.Text = t.Title.Get(_cfg.Language);
             IconBox.Text = t.Icon ?? "";
+            _tileColor.Set(t.Color);
             IconPreview.Text = t.Icon != null ? MdiIcons.Glyph(t.Icon) : "";
             var pcSource = IsPcSource(t.Source);
             var btnHa = t.IsButton && t.Action == null && ((!string.IsNullOrWhiteSpace(t.Source) && !pcSource) || _haModeTiles.Contains(t));

@@ -186,6 +186,32 @@ public static class DisplayRenderer
         return root;
     }
 
+    /// <summary>Farbe einer Kachel oder Seite: eigene Farbe, sonst die Akzentfarbe des Designs.</summary>
+    private static Color TileColor(string? text, ThemeColors th) => ColorText.Parse(text) is { } rgb ? Color.FromRgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb) : th.Accent;
+
+    /// <summary>Mischt a (Anteil frac) mit b, wie lv_color_mix in der Firmware.</summary>
+    private static Color Mix(Color a, Color b, double frac) => Color.FromRgb(
+        (byte)Math.Round(a.R * frac + b.R * (1 - frac)), (byte)Math.Round(a.G * frac + b.G * (1 - frac)), (byte)Math.Round(a.B * frac + b.B * (1 - frac)));
+
+    private const double BarH = 4, GlowPct = 0.58;
+    private const byte GlowOpa = 130;
+
+    /// <summary>Farbbalken unten und, wenn eingeschaltet, Glühen nach oben (Masse wie in ui.c). Gehört hinter den Inhalt.</summary>
+    private static void AddColorBar(Canvas c, double w, double h, Color color, bool on)
+    {
+        if (on)
+        {
+            var gh = Math.Round(h * GlowPct);
+            var fill = new LinearGradientBrush
+            {
+                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
+                GradientStops = [new GradientStop(Color.FromArgb(0, color.R, color.G, color.B), 0), new GradientStop(Color.FromArgb(GlowOpa, color.R, color.G, color.B), 1)],
+            };
+            Put(c, new Rectangle { Width = w, Height = gh, Fill = fill, IsHitTestVisible = false }, 0, h - gh);
+        }
+        Put(c, new Rectangle { Width = w, Height = BarH, Fill = new SolidColorBrush(color) { Opacity = on ? 1 : 0.6 }, IsHitTestVisible = false }, 0, h - BarH);
+    }
+
     private static void AddHeader(Canvas root, ThemeColors th, string language)
     {
         var now = DateTime.Now;
@@ -244,11 +270,13 @@ public static class DisplayRenderer
         var body = new Border
         {
             Width = rect.Width, Height = rect.Height, CornerRadius = new CornerRadius(16), IsHitTestVisible = false,
-            Background = new SolidColorBrush(showOn ? th.TileOn : th.Tile),
+            Background = new SolidColorBrush(th.Tile), ClipToBounds = true,
         };
         var inner = new Canvas { Width = rect.Width, Height = rect.Height };
         body.Child = inner;
         Put(root, body, rect.X, rect.Y);
+        var color = TileColor(t.Color, th);
+        AddColorBar(inner, rect.Width, rect.Height, color, showOn);
 
         var w = rect.Width;
         var h = rect.Height;
@@ -275,12 +303,12 @@ public static class DisplayRenderer
                 PutText(inner, MdiIcons.Glyph(t.Icon), IconFont, narrow ? 24 : 28, th.Title, s => new Point(w - Pad - s.Width, Pad));
             var sample = hasLive ? ValueFormatter.Format(t, liveState, language) : Sample(t, language, showOn);
             var size = FitFont(sample, w - 2 * Pad, h - 2 * Pad - (Math.Round(titleSize.Height) + (narrow ? 5 : 8)));
-            PutText(inner, sample, TextFont, size, showOn ? th.Accent : th.Value, s => new Point(Pad, h - Pad - s.Height));
+            PutText(inner, sample, TextFont, size, t.EffectiveFormat == "onoff" ? (showOn ? color : th.Value) : color, s => new Point(Pad, h - Pad - s.Height));
         }
         else
         {
             var big = t.W >= 2 && t.H >= 2;
-            PutText(inner, MdiIcons.Glyph(t.Icon ?? "help-circle"), IconFont, big ? 64 : 48, showOn ? th.Accent : th.Value,
+            PutText(inner, MdiIcons.Glyph(t.Icon ?? "help-circle"), IconFont, big ? 64 : 48, showOn ? color : Mix(color, th.Tile, 0.8),
                 s => new Point((w - s.Width) / 2, h / 2 - s.Height / 2 + (big ? -18 : -14)));
             if (title.Length > 0)
             {
@@ -324,7 +352,7 @@ public static class DisplayRenderer
         label.MaxHeight = availH;
         Put(inner, label, x0, Pad + 30);
         PutText(inner, MdiIcons.Glyph(playing ? "stop-circle-outline" : "play-circle-outline"), IconFont, 36,
-            playing ? th.Accent : th.Title, s => new Point(w - Pad - s.Width, h - Pad - s.Height));
+            playing ? TileColor(t.Color, th) : th.Title, s => new Point(w - Pad - s.Width, h - Pad - s.Height));
     }
 
     /// <summary>Verlaufs-Kachel: Titel links, aktueller Wert rechts, darunter die Linie (hier eine Beispiellinie). Masse wie in ui.c.</summary>
@@ -351,7 +379,7 @@ public static class DisplayRenderer
             var v = 0.5 + 0.28 * Math.Sin(i / 6.0) + 0.14 * Math.Sin(i / 2.3 + 1);
             points.Add(new Point(Pad + cw * i / 59.0, y0 + ch * (1 - Math.Clamp(v, 0.05, 0.95))));
         }
-        Put(inner, new Avalonia.Controls.Shapes.Polyline { Points = points, Stroke = new SolidColorBrush(th.Accent), StrokeThickness = 2, StrokeLineCap = PenLineCap.Round }, 0, 0);
+        Put(inner, new Avalonia.Controls.Shapes.Polyline { Points = points, Stroke = new SolidColorBrush(TileColor(t.Color, th)), StrokeThickness = 2, StrokeLineCap = PenLineCap.Round }, 0, 0);
     }
 
     private static string SampleChartValue(TileModel t) => t.Source switch
@@ -388,7 +416,7 @@ public static class DisplayRenderer
         for (var i = 0; i < whens.Count; i++)
         {
             var y = top + i * CalRowH;
-            PutText(inner, whens[i], TextFont, 20, th.Accent, _ => new Point(Pad, y));
+            PutText(inner, whens[i], TextFont, 20, TileColor(t.Color, th), _ => new Point(Pad, y));
             var label = Label(lines[i].Title, TextFont, 20, th.Value);
             label.Width = Math.Max(10, w - 2 * Pad - whenW - 14);
             label.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -438,15 +466,18 @@ public static class DisplayRenderer
         {
             var page = cfg.Pages[i];
             var isActive = i == active;
-            var fg = isActive ? th.OnAccent : th.Value;
+            var pcolor = TileColor(page.Color, th);
+            var fg = isActive ? pcolor : Mix(pcolor, th.Nav, 0.8);
+            var textColor = isActive ? th.Value : th.Title;
             var (x, bw) = layout[i];
             var btn = new Border
             {
                 Width = bw, Height = NavH, CornerRadius = new CornerRadius(28), IsHitTestVisible = false,
-                Background = new SolidColorBrush(isActive ? th.Accent : th.Nav),
+                Background = new SolidColorBrush(th.Nav), ClipToBounds = true,
             };
             var c = new Canvas { Width = bw, Height = NavH };
             btn.Child = c;
+            AddColorBar(c, bw, NavH, pcolor, isActive);
             var icon = MdiIcons.Glyph(page.Icon ?? "help-circle");
             var title = page.Title.Get(cfg.Language);
             var iconSize = Measure(icon, IconFont, 28);
@@ -459,7 +490,7 @@ public static class DisplayRenderer
             Put(c, Label(icon, IconFont, 28, fg), startX, (NavH - iconSize.Height) / 2);
             if (titleWidth > 8)
             {
-                var label = Label(title, TextFont, 20, fg);
+                var label = Label(title, TextFont, 20, textColor);
                 label.Width = titleWidth;
                 label.TextTrimming = TextTrimming.CharacterEllipsis;
                 Put(c, label, startX + iconSize.Width + gap, (NavH - titleSize.Height) / 2);

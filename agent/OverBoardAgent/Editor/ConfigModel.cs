@@ -77,6 +77,9 @@ public sealed class TileModel
 
     /// <summary>Verlauf: Zeitraum der Linie in Sekunden (die Linie hat 60 Punkte). Standard 120.</summary>
     [JsonPropertyName("span"), JsonPropertyOrder(14)] public int? Span { get; set; }
+
+    /// <summary>Farbe für Balken, Glühen und Symbol als #RRGGBB (nicht gesetzt: Akzentfarbe des Designs).</summary>
+    [JsonPropertyName("color"), JsonPropertyOrder(15)] public string? Color { get; set; }
     public string EffectiveFormat => Format ?? (IsButton ? "onoff" : "text");
     public string EffectiveTrigger => Trigger ?? "none";
 
@@ -84,7 +87,7 @@ public sealed class TileModel
     public TileModel Clone() => new()
     {
         Type = Type, X = X, Y = Y, W = W, H = H, Source = Source, Title = new LText(Title.De, Title.En), Icon = Icon, Format = Format,
-        Max = Max, Trigger = Trigger, HoldMs = HoldMs, Action = Action, Span = Span,
+        Max = Max, Trigger = Trigger, HoldMs = HoldMs, Action = Action, Span = Span, Color = Color,
     };
 
     /// <summary>Leere Texte als "nicht gesetzt" behandeln, damit das JSON schlank bleibt.</summary>
@@ -96,6 +99,7 @@ public sealed class TileModel
         if (string.IsNullOrWhiteSpace(Source)) Source = null;
         if (string.IsNullOrWhiteSpace(Icon)) Icon = null;
         if (string.IsNullOrWhiteSpace(Action)) Action = null;
+        Color = ColorText.Normalize(Color);
         if (Max is <= 0) Max = null;
         if (HoldMs is <= 0) HoldMs = null;
         // Lauter und Leiser ändern bei gedrückt gehaltener Taste weiter (ein kurzes Tippen bleibt ein einzelner Schritt)
@@ -128,6 +132,9 @@ public sealed class PageModel
     [JsonPropertyName("icon"), JsonPropertyOrder(2)] public string? Icon { get; set; }
     [JsonPropertyName("rows"), JsonPropertyOrder(3)] public int Rows { get; set; } = 4;
     [JsonPropertyName("tiles"), JsonPropertyOrder(4)] public List<TileModel> Tiles { get; set; } = [];
+
+    /// <summary>Farbe der Seitentaste als #RRGGBB (nicht gesetzt: Akzentfarbe des Designs).</summary>
+    [JsonPropertyName("color"), JsonPropertyOrder(5)] public string? Color { get; set; }
 }
 
 /// <summary>Ein Wert, der im Ruhemodus angezeigt wird (höchstens zwei).</summary>
@@ -137,6 +144,7 @@ public sealed class IdleValueModel
     [JsonPropertyName("title"), JsonPropertyOrder(2)] public LText Title { get; set; } = new();
     [JsonPropertyName("format"), JsonPropertyOrder(3)] public string Format { get; set; } = "text";
     [JsonPropertyName("max"), JsonPropertyOrder(4)] public double? Max { get; set; }
+    [JsonPropertyName("color"), JsonPropertyOrder(5)] public string? Color { get; set; }
 }
 
 /// <summary>Energiesparen: Display ausschalten, wenn der PC weg ist (schläft, gesperrt, aus oder Programm beendet).</summary>
@@ -238,6 +246,7 @@ public static class ConfigValidator
                 if (string.IsNullOrWhiteSpace(src) || !(src.StartsWith("pc:", StringComparison.Ordinal) || src.Contains('.')))
                     errors.Add($"Ruhemodus, Wert {i + 1}: Quelle fehlt oder ist ungültig (z. B. sensor.xyz)");
                 if (!Formats.Contains(iv[i].Format)) errors.Add($"Ruhemodus, Wert {i + 1}: Format unbekannt");
+                if (!ColorText.IsValid(iv[i].Color)) errors.Add($"Ruhemodus, Wert {i + 1}: Farbe muss wie #FFC857 geschrieben sein");
             }
         }
         if (c.Pages.Count is < 1 or > MaxPages) errors.Add($"1 bis {MaxPages} Seiten erlaubt");
@@ -246,6 +255,7 @@ public static class ConfigValidator
         {
             var page = c.Pages[p];
             if (page.Rows is < 1 or > MaxRows) errors.Add($"Seite {p + 1}: Reihen 1 bis {MaxRows}");
+            if (!ColorText.IsValid(page.Color)) errors.Add($"Seite {p + 1}: Farbe muss wie #FFC857 geschrieben sein");
             if (page.Tiles.Count > MaxTiles) errors.Add($"Seite {p + 1}: höchstens {MaxTiles} Kacheln");
             var rows = Math.Clamp(page.Rows, 1, MaxRows);
             var taken = new int[MaxRows, Cols];
@@ -260,6 +270,7 @@ public static class ConfigValidator
                 if (tile.X < 0 || tile.Y < 0 || tile.X + tile.W > Cols) { errors.Add($"{where}: ragt seitlich aus dem Raster"); continue; }
                 if (tile.Y + tile.H > rows) { errors.Add($"{where}: ragt unten aus dem Raster ({rows} Reihen)"); continue; }
                 if (tile.Icon != null && !MdiIcons.Exists(tile.Icon)) errors.Add($"{where}: Symbol '{tile.Icon}' unbekannt");
+                if (!ColorText.IsValid(tile.Color)) errors.Add($"{where}: Farbe muss wie #FFC857 geschrieben sein");
                 if (tile.Action != null && !tile.Action.StartsWith("pc:", StringComparison.Ordinal)) errors.Add($"{where}: Aktion muss mit pc: beginnen");
                 if (tile.IsButton && tile.EffectiveTrigger != "none" && tile.Action == null &&
                     (string.IsNullOrEmpty(tile.Source) || tile.Source.StartsWith("pc:", StringComparison.Ordinal)))

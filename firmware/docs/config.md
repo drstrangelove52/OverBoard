@@ -57,6 +57,7 @@ Fehlt sie oder ist sie ungültig, gilt die eingebaute Standardkonfiguration.
 | `title` | Titel für die Navigation (Text oder `{"de": "...", "en": "..."}`) | – |
 | `icon` | Symbol der Navigationstaste (`mdi:...`) | `mdi:help-circle` |
 | `rows` | Anzahl Reihen im Raster (1–6). Die Zellhöhe ergibt sich aus der verfügbaren Höhe. | 4 |
+| `color` | Farbe der Seitentaste als `#RRGGBB`: Balken unten, die aktive Seite glüht nach oben | Akzentfarbe des Designs |
 | `tiles` | Kacheln (höchstens 48) | – |
 
 Das Raster hat immer **8 Spalten**. Gibt es nur eine Seite, entfällt die Navigationsleiste.
@@ -71,6 +72,7 @@ Das Raster hat immer **8 Spalten**. Gibt es nur eine Seite, entfällt die Naviga
 | `source` | Zustandsquelle: HA-Entität (`light.x`) oder PC-Funktion (`pc:volume`), leer = keine | Text |
 | `title` | Titel (Text oder zweisprachig) | – |
 | `icon` | Symbolname, `mdi:...` oder nur der Name | optional |
+| `color` | Farbe als `#RRGGBB`: farbiger Balken unten in der Kachel, bei eingeschalteten Tasten glüht er nach oben (etwa halbe Höhe); färbt auch Symbol und Wert. Gilt auch für die Werte im Ruhemodus (`idle.values`). | Akzentfarbe des Designs |
 | `format` | Darstellung des Zustands | `power`, `kwh`, `status`, `onoff`, `text`, `percent` |
 | `max` | Obergrenze für plausible Leistungswerte in W (Werte darüber zeigt die Kachel als "-") | optional, 0 = 20000 |
 | `trigger` | Bedienung (nur Buttons) | `none`, `tap`, `hold`, `confirm` |

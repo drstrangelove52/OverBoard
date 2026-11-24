@@ -1,5 +1,6 @@
 #include "ui.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -81,6 +82,7 @@ static int s_cal_n;
 typedef struct {
     const tile_cfg_t *cfg;
     lv_obj_t *obj, *value, *icon, *title, *bar;
+    lv_obj_t *cbar, *cglow;    // farbiger Balken unten und Gluehen darueber (an)
     lv_obj_t *cal_when[CAL_MAX], *cal_title[CAL_MAX];   // Kalender-Kachel: Zeilen mit Tag/Zeit und Titel
     int cal_rows, cal_top, cal_w;
     lv_obj_t *r_box, *r_ph, *r_img, *r_station, *r_song, *r_state;   // Radio-Kachel
@@ -103,6 +105,7 @@ static const char **s_entities;
 static int s_n_entities;
 static lv_obj_t *s_pages[MAX_PAGES];
 static lv_obj_t *s_nav_btn[MAX_PAGES];
+static lv_obj_t *s_nav_bar[MAX_PAGES], *s_nav_glow[MAX_PAGES];   // Farbbalken und Gluehen der Seitentasten (Kinder 0 und 1 der Taste)
 static int s_n_pages;
 
 static lv_obj_t *s_clock, *s_date;
@@ -112,7 +115,11 @@ static bool s_wifi_ok, s_ha_ok, s_mqtt_ok, s_pc_ok;
 static lv_obj_t *s_banner, *s_banner_title, *s_banner_text;
 static lv_timer_t *s_banner_timer;
 
-static lv_obj_t *s_idle, *s_idle_grp, *s_idle_clock, *s_idle_date, *s_idle_info;
+static lv_obj_t *s_idle, *s_idle_grp, *s_idle_clock, *s_idle_date, *s_idle_line;
+// Ruhemodus: bis zu zwei Wertkacheln mit Farbbalken und Gluehen unter dem Datum
+static struct { lv_obj_t *box, *bar, *glow, *title, *value; } s_idle_card[2];
+#define IDLE_CARD_W 190
+#define IDLE_CARD_H 80
 static bool s_idle_on;
 static int s_idle_ticks, s_idle_dx, s_idle_dy, s_idle_total;
 static bool s_screen_off;                 // Display (Hintergrundbeleuchtung) ganz aus
@@ -462,6 +469,78 @@ static void tile_event(lv_event_t *e)
 
 static int s_cur_page;                     // gerade angezeigte Seite
 
+// ---- Farbbalken und Gluehen --------------------------------------------------------------------
+// Jede Kachel und jede Seitentaste hat unten einen farbigen Balken; eingeschaltet gluehen sie vom Balken aus nach oben
+// (halbe Hoehe, Verlauf nach durchsichtig). Die Farbe kommt aus der Konfiguration, sonst gilt die Akzentfarbe des Designs.
+
+#define BAR_H 4
+#define GLOW_PCT 58
+#define GLOW_OPA 240          // Deckkraft am unteren Rand (0..255); das Display wirkt bei geringer Helligkeit blasser als die Vorschau
+
+// Das Display wirkt blasser als die Vorschau und verschiebt Rot ins Orange. Deshalb werden eigene Farben satter gemacht:
+// der staerkste Farbkanal bleibt, die schwaecheren werden abgesenkt (Potenz > 1), dadurch bleibt der Farbton, die Saettigung steigt.
+#define VIVID_EXP 1.8f
+static uint32_t vivid(uint32_t rgb)
+{
+    float ch[3] = { (float)((rgb >> 16) & 0xFF), (float)((rgb >> 8) & 0xFF), (float)(rgb & 0xFF) };
+    float mx = ch[0] > ch[1] ? (ch[0] > ch[2] ? ch[0] : ch[2]) : (ch[1] > ch[2] ? ch[1] : ch[2]);
+    if (mx < 1) return rgb;
+    uint32_t out[3];
+    for (int i = 0; i < 3; i++) out[i] = (uint32_t)(mx * powf(ch[i] / mx, VIVID_EXP) + 0.5f);
+    return (out[0] << 16) | (out[1] << 8) | out[2];
+}
+
+static uint32_t color_or_accent(uint32_t c) { return c ? vivid(c) : theme()->accent; }
+static uint32_t tile_color(const tile_t *t) { return color_or_accent(t->cfg->color); }
+
+// Symbol im ausgeschalteten Zustand: Kachelfarbe leicht gedaempft
+static lv_color_t dim_color(uint32_t c, uint32_t bg)
+{
+    return lv_color_mix(col(c), col(bg), 240);
+}
+
+// Balken (immer) und Gluehen (an) hinter dem Inhalt anlegen; parent muss rund beschnitten sein (clip_corner)
+static void make_color_bar(lv_obj_t *parent, int w, int h, uint32_t color, lv_obj_t **bar, lv_obj_t **glow)
+{
+    lv_obj_set_style_clip_corner(parent, true, 0);
+    // LVGL rechnet Positionen ab dem Innenrand (nach Polster und Rand); Balken und Gluehen sollen aber bis an den aeusseren Rand
+    int px = lv_obj_get_style_pad_left(parent, LV_PART_MAIN) + lv_obj_get_style_border_width(parent, LV_PART_MAIN);
+    int py = lv_obj_get_style_pad_top(parent, LV_PART_MAIN) + lv_obj_get_style_border_width(parent, LV_PART_MAIN);
+    lv_obj_t *g = lv_obj_create(parent);
+    lv_obj_remove_style_all(g);
+    lv_obj_remove_flag(g, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(g, LV_OBJ_FLAG_IGNORE_LAYOUT);
+    int gh = h * GLOW_PCT / 100;
+    lv_obj_set_size(g, w, gh);
+    lv_obj_set_pos(g, -px, h - gh - py);
+    lv_obj_set_style_bg_opa(g, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(g, col(color), 0);
+    lv_obj_set_style_bg_grad_color(g, col(color), 0);
+    lv_obj_set_style_bg_grad_dir(g, LV_GRAD_DIR_VER, 0);
+    lv_obj_set_style_bg_main_opa(g, LV_OPA_TRANSP, 0);        // oben durchsichtig
+    lv_obj_set_style_bg_grad_opa(g, GLOW_OPA, 0);              // unten kraeftig
+    lv_obj_add_flag(g, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_t *b = lv_obj_create(parent);
+    lv_obj_remove_style_all(b);
+    lv_obj_remove_flag(b, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(b, LV_OBJ_FLAG_IGNORE_LAYOUT);
+    lv_obj_set_size(b, w, BAR_H);
+    lv_obj_set_pos(b, -px, h - BAR_H - py);
+    lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(b, col(color), 0);
+    *bar = b;
+    *glow = g;
+}
+
+static void color_bar_state(lv_obj_t *bar, lv_obj_t *glow, bool on)
+{
+    if (glow) {
+        if (on) lv_obj_remove_flag(glow, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(glow, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (bar) lv_obj_set_style_bg_opa(bar, on ? LV_OPA_COVER : (lv_opa_t)240, 0);
+}
+
 // Breiten der Seitentasten. Bis 5 Seiten sind alle gleich breit; ab 6 hat nur die aktive Titel und Symbol, die anderen nur das Symbol.
 static void nav_layout(int n, int active, int *w)
 {
@@ -489,17 +568,21 @@ static void show_page(int p)
         if (s_nav_btn[i]) {
             if (s_n_pages >= 6) {                                        // viele Seiten: nur die aktive zeigt ihren Titel
                 lv_obj_set_width(s_nav_btn[i], nav_w[i]);
-                lv_obj_t *lab = lv_obj_get_child(s_nav_btn[i], 1);
+                if (s_nav_bar[i]) lv_obj_set_width(s_nav_bar[i], nav_w[i]);
+                if (s_nav_glow[i]) lv_obj_set_width(s_nav_glow[i], nav_w[i]);
+                lv_obj_t *lab = lv_obj_get_child(s_nav_btn[i], 3);
                 if (lab) {
                     if (act) lv_obj_remove_flag(lab, LV_OBJ_FLAG_HIDDEN);
                     else lv_obj_add_flag(lab, LV_OBJ_FLAG_HIDDEN);
                 }
             }
-            lv_obj_set_style_bg_color(s_nav_btn[i], col(act ? th->accent : th->nav), 0);
-            for (int k = 0; k < 2; k++) {
-                lv_obj_t *c = lv_obj_get_child(s_nav_btn[i], k);
-                if (c) lv_obj_set_style_text_color(c, col(act ? th->on_accent : th->value), 0);
-            }
+            uint32_t pc = color_or_accent(ob_config()->pages[i].color);
+            lv_obj_set_style_bg_color(s_nav_btn[i], col(th->nav), 0);
+            color_bar_state(s_nav_bar[i], s_nav_glow[i], act);
+            lv_obj_t *ic = lv_obj_get_child(s_nav_btn[i], 2);
+            if (ic) lv_obj_set_style_text_color(ic, act ? col(pc) : dim_color(pc, th->nav), 0);
+            lv_obj_t *tx = lv_obj_get_child(s_nav_btn[i], 3);
+            if (tx) lv_obj_set_style_text_color(tx, col(act ? th->value : th->title), 0);
         }
     }
 }
@@ -520,9 +603,11 @@ static void style_onoff(tile_t *t, const char *state)
     bool na = has_src && (!state || !strcmp(state, "unavailable") || !strcmp(state, "unknown"));
     t->st_on = on;
     t->st_na = na;
-    lv_obj_set_style_bg_color(t->obj, col(on ? th->tile_on : th->tile), 0);
-    if (t->icon) lv_obj_set_style_text_color(t->icon, col(on ? th->accent : (na ? th->title : th->value)), 0);
-    if (t->value) lv_obj_set_style_text_color(t->value, col(on ? th->accent : th->value), 0);
+    uint32_t c = tile_color(t);
+    lv_obj_set_style_bg_color(t->obj, col(th->tile), 0);
+    color_bar_state(t->cbar, t->cglow, on);
+    if (t->icon) lv_obj_set_style_text_color(t->icon, on ? col(c) : (na ? col(th->title) : dim_color(c, th->tile)), 0);
+    if (t->value) lv_obj_set_style_text_color(t->value, col(on ? c : th->value), 0);
 }
 
 // ---- Rueckmeldung beim Druecken -------------------------------------------------------------
@@ -535,13 +620,16 @@ static void style_onoff(tile_t *t, const char *state)
 static void paint_normal(tile_t *t)
 {
     const theme_t *th = theme();
-    lv_obj_set_style_bg_color(t->obj, col(t->st_on ? th->tile_on : th->tile), 0);
-    if (t->icon) lv_obj_set_style_text_color(t->icon, col(t->st_on ? th->accent : (t->st_na ? th->title : th->value)), 0);
+    uint32_t c = tile_color(t);
+    lv_obj_set_style_bg_color(t->obj, col(th->tile), 0);
+    color_bar_state(t->cbar, t->cglow, t->st_on);
+    if (t->icon) lv_obj_set_style_text_color(t->icon, t->st_on ? col(c) : (t->st_na ? col(th->title) : dim_color(c, th->tile)), 0);
 }
 
-static void paint_flash(tile_t *t, uint32_t bg, uint32_t fg)
+static void paint_flash(tile_t *t, uint32_t bg, uint32_t fg, bool glow)
 {
     lv_obj_set_style_bg_color(t->obj, col(bg), 0);
+    color_bar_state(t->cbar, t->cglow, glow);
     if (t->icon) lv_obj_set_style_text_color(t->icon, col(fg), 0);
 }
 
@@ -582,7 +670,7 @@ static void flash_press(tile_t *t)
 {
     flash_cancel(t);
     t->flash_err = false;
-    paint_flash(t, theme()->tile_on, theme()->accent);
+    paint_flash(t, theme()->tile, tile_color(t), true);
 }
 
 static void flash_release(tile_t *t)
@@ -594,7 +682,7 @@ static void flash_release(tile_t *t)
 static void flash_error(tile_t *t)
 {
     t->flash_err = true;
-    paint_flash(t, theme()->bad, 0xFFFFFF);
+    paint_flash(t, theme()->bad, 0xFFFFFF, false);
     flash_schedule(t, FLASH_ERR_MS);
 }
 
@@ -728,7 +816,7 @@ static void radio_refresh(tile_t *t)
     lv_label_set_text(t->r_song, song);
     lv_obj_set_style_text_font(t->r_song, fit_font_wrap(song, t->avail_w, t->avail_h), 0);
     set_icon(t->r_state, s_radio_on ? "stop-circle-outline" : "play-circle-outline");
-    lv_obj_set_style_text_color(t->r_state, col(s_radio_on ? th->accent : th->title), 0);
+    lv_obj_set_style_text_color(t->r_state, col(s_radio_on ? tile_color(t) : th->title), 0);
     if (t->r_img) {
         if (s_radio_buf) {
             lv_image_set_src(t->r_img, &s_radio_dsc);
@@ -823,6 +911,8 @@ static void build_tile(lv_obj_t *page, tile_t *t, int cell_h)
     lv_obj_set_style_radius(o, 16, 0);
     lv_obj_set_style_pad_all(o, PAD, 0);
     lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE);
+    make_color_bar(o, pw, ph, tile_color(t), &t->cbar, &t->cglow);
+    color_bar_state(t->cbar, t->cglow, false);
 
     if (c->type == TILE_VALUE) {
         bool narrow = pw < 150;
@@ -832,7 +922,7 @@ static void build_tile(lv_obj_t *page, tile_t *t, int cell_h)
             t->icon = make_icon(o, c->icon, narrow ? 24 : 28, th->title);
             lv_obj_align(t->icon, LV_ALIGN_TOP_RIGHT, 0, 0);
         }
-        t->value = make_label(o, ob_font(20), th->value, "-");
+        t->value = make_label(o, ob_font(20), tile_color(t), "-");
         t->avail_w = pw - 2 * PAD;
         // Platz fuer den Wert: die Hoehe des Titels (auch mehrzeilig) abziehen
         lv_point_t ts;
@@ -861,7 +951,7 @@ static void build_tile(lv_obj_t *page, tile_t *t, int cell_h)
         lv_obj_set_style_line_color(t->chart, col(th->nav), LV_PART_MAIN);
         lv_chart_set_div_line_count(t->chart, 3, 0);
         lv_obj_remove_flag(t->chart, LV_OBJ_FLAG_CLICKABLE);
-        t->ser = lv_chart_add_series(t->chart, col(th->accent), LV_CHART_AXIS_PRIMARY_Y);
+        t->ser = lv_chart_add_series(t->chart, col(tile_color(t)), LV_CHART_AXIS_PRIMARY_Y);
         lv_chart_set_all_values(t->chart, t->ser, LV_CHART_POINT_NONE);
         lv_chart_set_axis_range(t->chart, LV_CHART_AXIS_PRIMARY_Y, 0, 10000);
         int every = (int)(c->span_s ? c->span_s : 120) / CHART_POINTS;
@@ -920,7 +1010,7 @@ static void build_tile(lv_obj_t *page, tile_t *t, int cell_h)
         if (t->cal_rows < 1) t->cal_rows = 1;
         if (t->cal_rows > CAL_MAX) t->cal_rows = CAL_MAX;
         for (int i = 0; i < t->cal_rows; i++) {
-            t->cal_when[i] = make_label(o, ob_font(20), th->accent, "");
+            t->cal_when[i] = make_label(o, ob_font(20), tile_color(t), "");
             t->cal_title[i] = make_label(o, ob_font(20), th->value, "");
             lv_label_set_long_mode(t->cal_title[i], LV_LABEL_LONG_DOT);
         }
@@ -939,7 +1029,7 @@ static void build_tile(lv_obj_t *page, tile_t *t, int cell_h)
             lv_obj_align(t->bar, LV_ALIGN_TOP_MID, 0, 0);
             lv_bar_set_range(t->bar, 0, 100);
             lv_obj_set_style_bg_color(t->bar, col(th->nav), LV_PART_MAIN);
-            lv_obj_set_style_bg_color(t->bar, col(th->accent), LV_PART_INDICATOR);
+            lv_obj_set_style_bg_color(t->bar, col(tile_color(t)), LV_PART_INDICATOR);
         }
     }
     if ((c->type == TILE_BUTTON || c->type == TILE_RADIO) && c->trigger != TRIG_NONE) lv_obj_add_event_cb(o, tile_event, LV_EVENT_ALL, t);
@@ -1124,7 +1214,18 @@ static void idle_enter(void)
     lv_obj_set_style_bg_color(s_idle, col(th->idle_bg), 0);
     lv_obj_set_style_text_color(s_idle_clock, col(th->idle_fg), 0);
     lv_obj_set_style_text_color(s_idle_date, col(th->title), 0);
-    lv_obj_set_style_text_color(s_idle_info, col(th->accent), 0);
+    const ob_config_t *icfg = ob_config();
+    lv_obj_set_style_bg_color(s_idle_line, col(color_or_accent(icfg->pages[0].color)), 0);
+    for (int i = 0; i < 2; i++) {
+        uint32_t c = i < icfg->n_idle_items ? color_or_accent(icfg->idle_items[i].color) : th->accent;
+        lv_obj_set_style_bg_color(s_idle_card[i].box, col(th->tile), 0);
+        lv_obj_set_style_bg_color(s_idle_card[i].bar, col(c), 0);
+        lv_obj_set_style_bg_color(s_idle_card[i].glow, col(c), 0);
+        lv_obj_set_style_bg_grad_color(s_idle_card[i].glow, col(c), 0);
+        lv_obj_set_style_text_color(s_idle_card[i].title, col(th->title), 0);
+        lv_obj_set_style_text_color(s_idle_card[i].value, col(c), 0);
+        color_bar_state(s_idle_card[i].bar, s_idle_card[i].glow, true);
+    }
     idle_move();
     lv_obj_remove_flag(s_idle, LV_OBJ_FLAG_HIDDEN);
     board_set_backlight(ob_config()->idle_brightness);
@@ -1146,6 +1247,12 @@ static void idle_touch(lv_event_t *e)
 {
     (void)e;
     idle_exit();                              // die Beruehrung weckt nur, sie loest nichts darunter aus
+}
+
+void ui_restore_backlight(void)
+{
+    const ob_config_t *cfg = ob_config();
+    board_set_backlight(s_screen_off ? 0 : (s_idle_on ? cfg->idle_brightness : cfg->brightness));
 }
 
 static void screen_off(void)
@@ -1182,15 +1289,20 @@ static void idle_check(lv_timer_t *t)
 // Text der Werte im Ruhemodus neu setzen (bis zu zwei, mit Titel)
 static void idle_update_info(void)
 {
-    if (!s_idle_info) return;
+    if (!s_idle_card[0].box) return;
     const ob_config_t *cfg = ob_config();
-    char buf[128] = "";
-    for (int i = 0; i < cfg->n_idle_items; i++) {
-        const char *title = lt(cfg->idle_items[i].title);
-        size_t n = strlen(buf);
-        snprintf(buf + n, sizeof(buf) - n, "%s%s%s%s", i ? "      " : "", title, title[0] ? " " : "", s_idle_val[i]);
+    int n = cfg->n_idle_items;
+    for (int i = 0; i < 2; i++) {
+        if (i >= n) {
+            lv_obj_add_flag(s_idle_card[i].box, LV_OBJ_FLAG_HIDDEN);
+            continue;
+        }
+        lv_obj_remove_flag(s_idle_card[i].box, LV_OBJ_FLAG_HIDDEN);
+        int x = n == 1 ? 0 : (i == 0 ? -(IDLE_CARD_W / 2 + 8) : IDLE_CARD_W / 2 + 8);
+        lv_obj_align(s_idle_card[i].box, LV_ALIGN_CENTER, x, 112);
+        lv_label_set_text(s_idle_card[i].title, lt(cfg->idle_items[i].title));
+        lv_label_set_text(s_idle_card[i].value, s_idle_val[i]);
     }
-    lv_label_set_text(s_idle_info, buf);
 }
 
 static void idle_build(void)
@@ -1207,11 +1319,27 @@ static void idle_build(void)
     lv_obj_align(s_idle_grp, LV_ALIGN_CENTER, 0, 0);
 
     s_idle_clock = make_label(s_idle_grp, ob_font(120), 0xFFFFFF, "--:--");
-    lv_obj_align(s_idle_clock, LV_ALIGN_CENTER, 0, -55);
+    lv_obj_align(s_idle_clock, LV_ALIGN_CENTER, 0, -78);
+    s_idle_line = make_plain(s_idle_grp, 320, 6);                 // Akzentlinie unter der Uhr
+    lv_obj_set_style_bg_opa(s_idle_line, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(s_idle_line, 3, 0);
+    lv_obj_remove_flag(s_idle_line, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_align(s_idle_line, LV_ALIGN_CENTER, 0, 4);
     s_idle_date = make_label(s_idle_grp, ob_font(28), 0xFFFFFF, "");
-    lv_obj_align(s_idle_date, LV_ALIGN_CENTER, 0, 65);
-    s_idle_info = make_label(s_idle_grp, ob_font(28), 0xFFFFFF, "");
-    lv_obj_align(s_idle_info, LV_ALIGN_CENTER, 0, 125);
+    lv_obj_align(s_idle_date, LV_ALIGN_CENTER, 0, 42);
+    for (int i = 0; i < 2; i++) {
+        lv_obj_t *box = make_plain(s_idle_grp, IDLE_CARD_W, IDLE_CARD_H);
+        lv_obj_remove_flag(box, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(box, 14, 0);
+        make_color_bar(box, IDLE_CARD_W, IDLE_CARD_H, 0xFFFFFF, &s_idle_card[i].bar, &s_idle_card[i].glow);
+        s_idle_card[i].box = box;
+        s_idle_card[i].title = make_label(box, ob_font(20), 0xFFFFFF, "");
+        lv_obj_align(s_idle_card[i].title, LV_ALIGN_TOP_MID, 0, 8);
+        s_idle_card[i].value = make_label(box, ob_font(28), 0xFFFFFF, "-");
+        lv_obj_align(s_idle_card[i].value, LV_ALIGN_BOTTOM_MID, 0, -12);
+        lv_obj_add_flag(box, LV_OBJ_FLAG_HIDDEN);
+    }
 
     lv_timer_create(idle_check, 1000, NULL);
 }
@@ -1266,7 +1394,7 @@ static void build_main(void)
     collect_entities();
 
     // Navigationsleiste (nur bei mehreren Seiten)
-    for (int i = 0; i < MAX_PAGES; i++) s_nav_btn[i] = NULL;
+    for (int i = 0; i < MAX_PAGES; i++) { s_nav_btn[i] = NULL; s_nav_bar[i] = s_nav_glow[i] = NULL; }
     if (s_n_pages > 1) {
         lv_obj_t *nav = make_plain(scr, GRID_W, NAV_H);
         lv_obj_set_pos(nav, GRID_X, NAV_Y);
@@ -1285,6 +1413,7 @@ static void build_main(void)
             lv_obj_set_flex_flow(b, LV_FLEX_FLOW_ROW);
             lv_obj_set_flex_align(b, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
             lv_obj_set_style_pad_column(b, 10, 0);
+            make_color_bar(b, nav_w, NAV_H, color_or_accent(cfg->pages[p].color), &s_nav_bar[p], &s_nav_glow[p]);
             make_icon(b, cfg->pages[p].icon ? cfg->pages[p].icon : "help-circle", 28, th->value);
             lv_obj_t *nav_label = make_label(b, ob_font(20), th->value, lt(cfg->pages[p].title));
             if (nav_w < 220 || s_n_pages >= 6) {
@@ -1330,7 +1459,7 @@ static bool tile_same_look(const tile_cfg_t *a, const tile_cfg_t *b)
 {
     return a->type == b->type && a->w == b->w && a->h == b->h && str_eq(a->entity, b->entity) && lt_eq(a->title, b->title) &&
            str_eq(a->icon, b->icon) && a->fmt == b->fmt && a->max == b->max && a->span_s == b->span_s && a->trigger == b->trigger && a->hold_ms == b->hold_ms &&
-           str_eq(a->action, b->action);
+           str_eq(a->action, b->action) && a->color == b->color;
 }
 
 static void tile_rebuild(int page, tile_t *t, int cell_h)
@@ -1358,7 +1487,7 @@ static bool reload_gentle(const ob_config_t *old, const ob_config_t *cfg)
     int total = 0;
     for (int p = 0; p < cfg->n_pages; p++) {
         const page_cfg_t *op = &old->pages[p], *np = &cfg->pages[p];
-        if (op->n_tiles != np->n_tiles || op->rows != np->rows || !lt_eq(op->title, np->title) || !str_eq(op->icon, np->icon)) return false;
+        if (op->n_tiles != np->n_tiles || op->rows != np->rows || op->color != np->color || !lt_eq(op->title, np->title) || !str_eq(op->icon, np->icon)) return false;
         total += np->n_tiles;
     }
     if (total != s_n_tiles) return false;
