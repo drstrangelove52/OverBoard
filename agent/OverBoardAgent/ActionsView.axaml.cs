@@ -36,6 +36,7 @@ public partial class ActionsView : UserControl
         ActionList.DoubleTapped += async (_, _) => await EditSelectedAsync();
         NewButton.Click += async (_, _) => await EditAsync(null);
         EditButton.Click += async (_, _) => await EditSelectedAsync();
+        DuplicateButton.Click += async (_, _) => await DuplicateSelectedAsync();
         DeleteButton.Click += async (_, _) => await DeleteSelectedAsync();
         TestButton.Click += async (_, _) => await TestSelectedAsync();
 
@@ -57,6 +58,7 @@ public partial class ActionsView : UserControl
         HintText.Text = Strings.Get("win.actions.hint");
         NewButton.Content = Strings.Get("win.new");
         EditButton.Content = Strings.Get("win.edit");
+        DuplicateButton.Content = Strings.Get("win.duplicate");
         TestButton.Content = Strings.Get("win.test");
         DeleteButton.Content = Strings.Get("win.delete");
     }
@@ -83,6 +85,7 @@ public partial class ActionsView : UserControl
     {
         var has = ActionList.SelectedItem != null;
         EditButton.IsEnabled = has;
+        DuplicateButton.IsEnabled = has;
         TestButton.IsEnabled = has;
         DeleteButton.IsEnabled = has;
     }
@@ -99,6 +102,16 @@ public partial class ActionsView : UserControl
     {
         if (ActionList.SelectedItem is not ActionRow row) return;
         await EditAsync(_core!.Actions.Find(row.Id));
+    }
+
+    /// <summary>Neue Aktion als Kopie der gewählten: das Bearbeiten-Fenster öffnet sich mit allen Werten, Name mit "(Kopie)" und freier Kennung.</summary>
+    private async Task DuplicateSelectedAsync()
+    {
+        if (_core == null || Owner == null || ActionList.SelectedItem is not ActionRow row) return;
+        var source = _core.Actions.Find(row.Id);
+        if (source == null) return;
+        var dialog = new ActionEditWindow(_core.Actions, null, false, source);
+        await dialog.ShowDialog<UserAction?>(Owner);
     }
 
     private Task TestSelectedAsync()

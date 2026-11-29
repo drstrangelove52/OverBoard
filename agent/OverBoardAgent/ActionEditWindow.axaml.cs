@@ -15,7 +15,8 @@ public partial class ActionEditWindow : Window
     public ActionEditWindow() : this(new ActionStore(), null) { }
 
     /// <param name="idLocked">Die Kennung wird auf Kacheln verwendet und darf nicht geändert werden (sonst zeigen die Kacheln ins Leere).</param>
-    public ActionEditWindow(ActionStore store, UserAction? existing, bool idLocked = false)
+    /// <param name="template">Nur bei einer neuen Aktion: Werte einer bestehenden Aktion übernehmen (Duplizieren).</param>
+    public ActionEditWindow(ActionStore store, UserAction? existing, bool idLocked = false, UserAction? template = null)
     {
         InitializeComponent();
         _store = store;
@@ -47,6 +48,17 @@ public partial class ActionEditWindow : Window
             TargetBox.Text = existing.Target;
             ArgsBox.Text = existing.Arguments;
             KeysBox.Text = existing.Keys;
+        }
+        else if (template != null)
+        {
+            // Kopie: alles übernehmen, Name mit Zusatz, eine freie Kennung (beim Ändern des Namens folgt sie nicht mehr)
+            NameBox.Text = template.Name + Strings.Get("win.copy.suffix");
+            IdBox.Text = store.FreeCopyId(template.Id);
+            _idEditedByUser = true;
+            KindBox.SelectedIndex = template.Kind == ActionKind.Open ? 0 : 1;
+            TargetBox.Text = template.Target;
+            ArgsBox.Text = template.Arguments;
+            KeysBox.Text = template.Keys;
         }
         else
         {

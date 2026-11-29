@@ -67,6 +67,20 @@ public sealed partial class ActionStore
         return s.Length > 23 ? s[..23].TrimEnd('-') : s;
     }
 
+    /// <summary>Freie Kennung für eine Kopie: "netflix" wird zu "netflix-2", "netflix-3" … (höchstens 23 Zeichen, nicht reserviert).</summary>
+    public string FreeCopyId(string id)
+    {
+        var stem = System.Text.RegularExpressions.Regex.Replace(id, "-[0-9]+$", "");
+        for (var n = 2; n < 1000; n++)
+        {
+            var suffix = "-" + n;
+            var baseLen = Math.Min(stem.Length, 23 - suffix.Length);
+            var candidate = stem[..baseLen].TrimEnd('-', '.', '_') + suffix;
+            if (IsValidId(candidate) && !IsReserved(candidate) && Find(candidate) == null) return candidate;
+        }
+        return "";
+    }
+
     /// <summary>Speichert eine neue oder geänderte Aktion. <paramref name="originalId"/> ist die bisherige Kennung beim Bearbeiten.</summary>
     public void Save(UserAction action, string? originalId)
     {
