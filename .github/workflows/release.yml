@@ -42,6 +42,10 @@ jobs:
           cp flasher_args.json overboard.bin ../../../firmware-package/
           cp bootloader/bootloader.bin ../../../firmware-package/bootloader/
           cp partition_table/partition-table.bin ../../../firmware-package/partition_table/
+          # seit den A/B-Programmplätzen gehört otadata zum Paket (steht in flasher_args.json); fehlt sie, gilt das Paket als leer
+          if [ -f ota_data_initial.bin ]; then cp ota_data_initial.bin ../../../firmware-package/; fi
+          # jede in flasher_args.json genannte Datei muss im Paket liegen
+          python3 -c "import json,os,sys; f=json.load(open('flasher_args.json'))['flash_files']; m=[p for p in f.values() if not os.path.exists(os.path.join('../../../firmware-package',p))]; print('fehlt:',m) if m else None; sys.exit(1 if m else 0)"
       - uses: actions/upload-artifact@v4
         with:
           name: firmware-package
