@@ -54,5 +54,6 @@
     <Content Include="$(DevFw)overboard.bin" Link="firmware/overboard.bin" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="$(DevFw)bootloader/bootloader.bin" Link="firmware/bootloader/bootloader.bin" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="$(DevFw)partition_table/partition-table.bin" Link="firmware/partition_table/partition-table.bin" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(DevFw)ota_data_initial.bin" Link="firmware/ota_data_initial.bin" CopyToOutputDirectory="PreserveNewest" Condition="Exists('$(DevFw)ota_data_initial.bin')" />
   </ItemGroup>
 </Project>
