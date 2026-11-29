@@ -40,6 +40,9 @@ public static class Settings
 
     /// <summary>Täglich (höchstens einmal) auf GitHub nach einer neuen Version suchen.</summary>
     public static bool UpdateCheck { get; set; } = true;
+
+    /// <summary>Radio: zum laufenden Lied das Albumcover aus dem Internet holen (Deezer, Apple). Gesendet werden nur Interpret und Titel.</summary>
+    public static bool RadioCovers { get; set; } = true;
     public static long LastUpdateCheckUtc { get; set; }
 
     /// <summary>Letzte Grösse des Hauptfensters (0 = noch nicht gespeichert).</summary>
@@ -87,6 +90,7 @@ public static class Settings
             if (r.TryGetProperty("window_w", out var ww) && ww.ValueKind == JsonValueKind.Number) WindowWidth = ww.GetDouble();
             if (r.TryGetProperty("window_h", out var wh) && wh.ValueKind == JsonValueKind.Number) WindowHeight = wh.GetDouble();
             if (r.TryGetProperty("update_check", out var uc) && uc.ValueKind is JsonValueKind.True or JsonValueKind.False) UpdateCheck = uc.GetBoolean();
+            if (r.TryGetProperty("radio_covers", out var rc) && rc.ValueKind is JsonValueKind.True or JsonValueKind.False) RadioCovers = rc.GetBoolean();
             if (r.TryGetProperty("last_update_check", out var lu) && lu.ValueKind == JsonValueKind.Number) LastUpdateCheckUtc = lu.GetInt64();
         }
         catch (Exception ex)
@@ -116,6 +120,7 @@ public static class Settings
                 window_w = WindowWidth,
                 window_h = WindowHeight,
                 update_check = UpdateCheck,
+                radio_covers = RadioCovers,
                 last_update_check = LastUpdateCheckUtc,
             }, new JsonSerializerOptions { WriteIndented = true }));
         }

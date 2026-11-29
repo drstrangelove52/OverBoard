@@ -133,6 +133,9 @@ public sealed class WindowsPlatform : IPlatform
     private static extern bool GlobalMemoryStatusEx(ref MemoryStatus status);
 
     private readonly Timer _metrics;
+    private readonly Timer _perfTimer;
+    private readonly PerfMetrics _perf = new();
+    private int _perfBusy;
     private long _cpuIdle, _cpuTotal;
     private long _netDown, _netUp;
     private DateTime _netAt;
@@ -143,11 +146,20 @@ public sealed class WindowsPlatform : IPlatform
     /// </summary>
     private static (long Down, long Up) NetworkTotals()
     {
-        long down = 0, up = 0;
+        // Zu jeder Karte listet Windows zusätzlich Filter-Schnittstellen (Npcap, QoS-Paketplaner, WFP, NDIS-Filter) mit demselben
+        // Zählerstand und derselben Adresse. Pro Adresse zählt nur die Schnittstelle mit dem kürzesten Namen (die Karte selbst).
+        var cards = new Dictionary<string, System.Net.NetworkInformation.NetworkInterface>();
         foreach (var nic in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
         {
             if (nic.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up) continue;
             if (!IsPhysical(nic)) continue;
+            var key = nic.GetPhysicalAddress().ToString();
+            if (key.Length == 0) continue;
+            if (!cards.TryGetValue(key, out var known) || nic.Name.Length < known.Name.Length) cards[key] = nic;
+        }
+        long down = 0, up = 0;
+        foreach (var nic in cards.Values)
+        {
             var stats = nic.GetIPv4Statistics();
             down += stats.BytesReceived;
             up += stats.BytesSent;
@@ -156,7 +168,8 @@ public sealed class WindowsPlatform : IPlatform
     }
 
     private static readonly string[] VirtualMarks =
-        ["virtual", "vmware", "hyper-v", "vethernet", "vpn", "tap-", "tunnel", "tailscale", "wireguard", "nordlynx", "openvpn", "bluetooth", "loopback", "pseudo", "miniport", "wan "];
+        ["virtual", "vmware", "hyper-v", "vethernet", "vpn", "tap-", "tunnel", "tailscale", "wireguard", "nordlynx", "openvpn", "bluetooth", "loopback", "pseudo", "miniport", "wan ",
+         "lightweight filter", "packet driver", "packet scheduler", "npcap", "wfp"];
 
     private static bool IsPhysical(System.Net.NetworkInformation.NetworkInterface nic)
     {
@@ -179,6 +192,25 @@ public sealed class WindowsPlatform : IPlatform
         if (old == value) return;
         SetCache(id, value);
         Raise(id, value);
+    }
+
+    /// <summary>GPU, Datenträger, Takt, Laufzeit, Akku. Läuft nie doppelt, auch wenn eine Messung länger dauert als der Takt.</summary>
+    private void SamplePerf()
+    {
+        if (Interlocked.Exchange(ref _perfBusy, 1) == 1) return;
+        try
+        {
+            foreach (var (id, value) in _perf.Sample(slow: true))
+                PublishMetric(id, value);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Messwerte (Leistung): {ex.Message}");
+        }
+        finally
+        {
+            Volatile.Write(ref _perfBusy, 0);
+        }
     }
 
     private void SampleMetrics()
@@ -231,6 +263,7 @@ public sealed class WindowsPlatform : IPlatform
         Attach();
         SampleMetrics();
         _metrics = new Timer(_ => SampleMetrics(), null, 1000, 1000);
+        _perfTimer = new Timer(_ => SamplePerf(), null, 2000, 2000);       // eigener Zeitgeber: der erste Aufruf der Zähler dauert Sekunden
         SystemEvents.PowerModeChanged += OnPowerMode;
         SystemEvents.SessionSwitch += OnSessionSwitch;
         SystemEvents.SessionEnding += OnSessionEnding;
@@ -411,6 +444,7 @@ public sealed class WindowsPlatform : IPlatform
     public void Dispose()
     {
         _metrics.Dispose();
+        _perfTimer.Dispose();
         SystemEvents.PowerModeChanged -= OnPowerMode;
         SystemEvents.SessionSwitch -= OnSessionSwitch;
         SystemEvents.SessionEnding -= OnSessionEnding;

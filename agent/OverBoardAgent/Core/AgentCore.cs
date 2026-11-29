@@ -15,7 +15,8 @@ public sealed class AgentCore : IDisposable
         Link = link;
         Actions = actions;
         Platform.StateChanged += (id, value) => Link.SendState(id, value);
-        Radio = new RadioService { Send = line => Link.Send(line) };
+        Radio = new RadioService { Send = line => Link.Send(line), ExpectImageAck = () => Link.ExpectImageAck(), WaitImageAck = ms => Link.WaitImageAckAsync(ms), HoldStates = hold => Link.HoldStates(hold) };
+        Radio.Changed += () => PublishRadioStates(false);
         Platform.AwayChanged += away => Link.Send(Protocol.Pc(away));   // das Gerät schaltet danach sein Display (Einstellung "Energiesparen")
         MonitorState = new MonitorWatcher(Platform.Monitor, () => Platform.IsAway, () => Link.IsConnected, (id, value) => Link.SendState(id, value));
         MonitorState.Start();
@@ -27,6 +28,7 @@ public sealed class AgentCore : IDisposable
             Radio.OnDeviceConnected();
             foreach (var (id, value) in Platform.GetStates()) Link.SendState(id, value);   // nach hello einmal alles
             MonitorState.Resend();
+            PublishRadioStates(true);
             Link.Send(Protocol.Pc(Platform.IsAway));
             Task.Run(async () => await PushCredentialsAsync());                      // Home-Assistant-Zugang ans Gerät
         };
@@ -92,6 +94,27 @@ public sealed class AgentCore : IDisposable
 
     /// <summary>Meldet die aktive Monitor-Quelle ans Gerät (Tasten leuchten).</summary>
     public MonitorWatcher MonitorState { get; }
+
+    // ---- Sendertasten: je Sender ein Zustand radio_<Kennung> (on = dieser Sender läuft), damit die Taste leuchtet ----
+
+    private readonly Dictionary<string, string> _radioStates = [];
+
+    private void PublishRadioStates(bool all)
+    {
+        var current = Radio.CurrentStation;
+        var playing = Radio.Playing;
+        foreach (var st in Radio.Stations)
+        {
+            var id = "radio_" + st.Id;
+            var state = playing && current != null && current.Id == st.Id ? "on" : "off";
+            lock (_radioStates)
+            {
+                if (!all && _radioStates.TryGetValue(id, out var old) && old == state) continue;
+                _radioStates[id] = state;
+            }
+            Link.SendState(id, state);
+        }
+    }
 
     public IPlatform Platform { get; }
     public DeviceLink Link { get; }
@@ -167,6 +190,9 @@ public sealed class AgentCore : IDisposable
                 case "radio.next": Radio.Next(); return true;
                 case "radio.prev": Radio.Previous(); return true;
             }
+
+            if (id.StartsWith("radio.play.", StringComparison.Ordinal))      // Sendertaste: Kennung des Senders aus der Senderliste
+                return Radio.PlayById(id["radio.play.".Length..]);
 
             if (BuiltinActions.Find(id) is { } builtin)
             {

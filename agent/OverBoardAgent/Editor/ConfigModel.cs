@@ -112,6 +112,7 @@ public sealed class TileModel
                 "pc:mic.toggle" => "pc:mic_mute",
                 "pc:monitor.input.usbc2" or "pc:monitor.preset.usbc2-wide" => "pc:monitor_usbc2",
                 "pc:monitor.input.hdmi1" or "pc:monitor.preset.hdmi1-169" => "pc:monitor_hdmi1",
+                { } a when a.StartsWith("pc:radio.play.", StringComparison.Ordinal) => "pc:radio_" + a["pc:radio.play.".Length..],   // Sendertaste leuchtet, wenn ihr Sender läuft
                 _ => null,
             };
         if (IsCalendar || IsRadio) { Source = null; Format = null; Max = null; }
@@ -160,6 +161,10 @@ public sealed class SoundModel
     [JsonPropertyName("volume")] public int Volume { get; set; } = 40;
     [JsonPropertyName("click")] public bool Click { get; set; } = true;
     [JsonPropertyName("click_volume")] public int ClickVolume { get; set; } = 30;
+
+    /// <summary>Klangart des Tastenklicks: soft (Standard), ibm, glass, pop, wood.</summary>
+    [JsonPropertyName("click_style")] public string? ClickStyle { get; set; }
+    public static readonly string[] ClickStyles = ["soft", "ibm", "glass", "pop", "wood"];
 }
 
 public sealed class IdleModel
@@ -198,6 +203,8 @@ public sealed class ConfigModel
         var model = JsonSerializer.Deserialize<ConfigModel>(json, Compact) ?? throw new JsonException("leere Konfiguration");
         foreach (var page in model.Pages)
             foreach (var tile in page.Tiles) tile.Normalize();
+        // frühere Klangarten (z. B. "staged", entfernt) gelten als Standard, statt die Konfiguration unbrauchbar zu machen
+        if (model.Sound.ClickStyle != null && !SoundModel.ClickStyles.Contains(model.Sound.ClickStyle)) model.Sound.ClickStyle = null;
         return model;
     }
 
@@ -232,6 +239,7 @@ public static class ConfigValidator
         if (c.HoldMs is < 100 or > 5000) errors.Add("Haltedauer muss zwischen 100 und 5000 ms liegen");
         if (c.Sound.Volume is < 0 or > 100) errors.Add("Lautstärke der Hinweistöne: 0 bis 100");
         if (c.Sound.ClickVolume is < 0 or > 100) errors.Add("Lautstärke des Tastenklicks: 0 bis 100");
+        if (c.Sound.ClickStyle != null && !SoundModel.ClickStyles.Contains(c.Sound.ClickStyle)) errors.Add("Klangart des Tastenklicks unbekannt (soft, ibm, glass, pop, wood)");
         if (c.Idle.OffS != 0 && c.Idle.OffS is < 10 or > 86400) errors.Add("Display aus im Ruhemodus: 0 (nie) oder 10 bis 86400 s");
         if (c.Power.PcAwayDelayS is < 5 or > 3600) errors.Add("Display aus bei PC weg: Verzögerung 5 bis 3600 s");
         if (c.Idle.TimeoutS is < 5 or > 3600) errors.Add("Ruhemodus nach: 5 bis 3600 s");

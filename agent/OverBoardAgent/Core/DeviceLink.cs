@@ -51,7 +51,53 @@ public sealed class DeviceLink : IDisposable
         }
     }
 
-    public void SendState(string id, string value) => Send(Protocol.State(id, value));
+    // Beim Senden eines Bildes (Logo, Cover) werden Zustände zurückgehalten: Jede Zustandsmeldung lässt das Gerät die Anzeige neu zeichnen,
+    // und dabei gehen Stücke des Bildes verloren (der USB-Empfang läuft über). Nach dem Bild kommt der jeweils neueste Wert.
+    private readonly Dictionary<string, string> _heldStates = [];
+    private int _holdStates;
+
+    public void HoldStates(bool hold)
+    {
+        if (hold)
+        {
+            Interlocked.Increment(ref _holdStates);
+            return;
+        }
+        if (Interlocked.Decrement(ref _holdStates) > 0) return;
+        KeyValuePair<string, string>[] held;
+        lock (_heldStates)
+        {
+            held = [.. _heldStates];
+            _heldStates.Clear();
+        }
+        foreach (var (id, value) in held) Send(Protocol.State(id, value));
+    }
+
+    public void SendState(string id, string value)
+    {
+        if (Volatile.Read(ref _holdStates) > 0)
+        {
+            lock (_heldStates) _heldStates[id] = value;
+            return;
+        }
+        Send(Protocol.State(id, value));
+    }
+
+    // ---- Bild (Senderlogo, Cover): das Gerät bestätigt mit img_ack, ob es das Bild übernommen hat ----
+
+    private volatile TaskCompletionSource<bool>? _imgAck;
+
+    /// <summary>Vor dem Senden eines Bildes aufrufen: die nächste Bestätigung des Geräts wird erwartet.</summary>
+    public void ExpectImageAck() => _imgAck = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>True: Gerät hat das Bild übernommen. False: es hat es verworfen. Null: keine Antwort (ältere Firmware).</summary>
+    public async Task<bool?> WaitImageAckAsync(int timeoutMs)
+    {
+        var ack = _imgAck;
+        if (ack == null) return null;
+        var done = await Task.WhenAny(ack.Task, Task.Delay(timeoutMs)).ConfigureAwait(false);
+        return done == ack.Task ? ack.Task.Result : null;
+    }
 
     private async Task RunAsync(CancellationToken ct)
     {
@@ -235,6 +281,13 @@ public sealed class DeviceLink : IDisposable
                     _haResult?.TrySetResult((ok, error));
                     break;
                 }
+                case "img_ack":                         // Senderlogo/Cover: fertig übernommen (ok) oder vom Gerät verworfen
+                {
+                    var imgOk = root.TryGetProperty("ok", out var okEl) && okEl.GetBoolean();
+                    if (!imgOk) Log.Warn($"Bild vom Gerät verworfen: {line}");        // Grund (why) und freier Speicher (psram)
+                    _imgAck?.TrySetResult(imgOk);
+                }
+                    break;
                 case "status":
                 {
                     var status = new DeviceStatus(root.GetProperty("wifi").GetBoolean(), root.GetProperty("ha").GetBoolean(), root.GetProperty("mqtt").GetBoolean());

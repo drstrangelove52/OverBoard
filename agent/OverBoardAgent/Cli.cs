@@ -109,14 +109,15 @@ internal static class Cli
 
         // Hinweise: Aktionen, die es nicht gibt (das Gerät lässt sie sonst einfach ins Leere laufen)
         var actions = new ActionStore();
-        var known = BuiltinActions.All.Select(a => "pc:" + a.Id).Concat(actions.Items.Select(a => "pc:" + a.Id)).ToHashSet();
+        var known = BuiltinActions.All.Select(a => "pc:" + a.Id).Concat(actions.Items.Select(a => "pc:" + a.Id))
+            .Concat(new RadioService().Stations.Select(st => "pc:radio.play." + st.Id)).ToHashSet();
         for (var p = 0; p < config.Pages.Count; p++)
             for (var t = 0; t < config.Pages[p].Tiles.Count; t++)
             {
                 var tile = config.Pages[p].Tiles[t];
                 var where = $"Seite {p + 1}, Kachel {t + 1}";
                 if (tile.Action != null && !known.Contains(tile.Action)) warnings.Add($"{where}: Aktion '{tile.Action}' ist unbekannt (siehe --list-actions)");
-                if (tile.Source is { } s && s.StartsWith("pc:", StringComparison.Ordinal) && s is not ("pc:volume" or "pc:mute" or "pc:mic_mute" or "pc:monitor_usbc2" or "pc:monitor_hdmi1" or "pc:cpu" or "pc:ram" or "pc:net_down" or "pc:net_up"))
+                if (tile.Source is { } s && s.StartsWith("pc:", StringComparison.Ordinal) && !PcSourceCatalog.Exists(s))
                     warnings.Add($"{where}: PC-Wert '{s}' ist unbekannt (siehe --list-sources)");
             }
 
@@ -144,21 +145,16 @@ internal static class Cli
             Console.WriteLine($"pc:{a.Id}\t{a.De}\t{(a.Confirm ? "gefährlich: mit Rückfrage (Bedienung confirm)" : "eingebaut")}");
         foreach (var a in new ActionStore().Items)
             Console.WriteLine($"pc:{a.Id}\t{a.Name}\teigene Aktion");
+        foreach (var st in new RadioService().Stations)
+            Console.WriteLine($"pc:radio.play.{st.Id}\tRadio: {st.Name}\tSendertaste (leuchtet über pc:radio_{st.Id})");
         return 0;
     }
 
     private static int ListSources()
     {
-        Console.WriteLine("# Wert\tBeschreibung\tFormat");
-        Console.WriteLine("pc:volume\tLautstärke des PCs in Prozent\tpercent");
-        Console.WriteLine("pc:mute\tPC stumm (on/off)\tonoff");
-        Console.WriteLine("pc:mic_mute\tMikrofon stumm (on/off)\tonoff");
-        Console.WriteLine("pc:cpu\tCPU-Auslastung in Prozent\tpercent");
-        Console.WriteLine("pc:ram\tBelegter Arbeitsspeicher in Prozent\tpercent");
-        Console.WriteLine("pc:monitor_usbc2\tMonitor-Quelle USBC2 aktiv (on/off)\tonoff");
-        Console.WriteLine("pc:monitor_hdmi1\tMonitor-Quelle HDMI1 aktiv (on/off)\tonoff");
-        Console.WriteLine("pc:net_down\tNetzwerk: Download in Mbit/s\tmbit");
-        Console.WriteLine("pc:net_up\tNetzwerk: Upload in Mbit/s\tmbit");
+        Console.WriteLine("# Wert\tBeschreibung\tFormat\tVerlauf");
+        foreach (var src in PcSourceCatalog.All)
+            Console.WriteLine($"pc:{src.Id}\t{src.De}\t{src.Format}\t{(src.Chart ? "ja" : "nein")}");
         Console.WriteLine();
         Console.WriteLine("# Formate: power, kwh, status, onoff, text, percent, time, mbit");
         return 0;

@@ -25,6 +25,8 @@ public static class Protocol
         return JsonSerializer.Serialize(new { t = "radio", st = Cut(station, 60), ti = Cut(title, 140), on }, options);
     }
 
+    private static readonly JsonSerializerOptions ImageOptions = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
     /// <summary>Senderlogo in Stücken (RGB565, Base64); das Gerät setzt das Bild zusammen, sobald es vollständig ist.</summary>
     public static IEnumerable<string> RadioImage(byte[] rgb565, int size)
     {
@@ -32,7 +34,9 @@ public static class Protocol
         for (var off = 0; off < rgb565.Length; off += chunk)
         {
             var n = Math.Min(chunk, rgb565.Length - off);
-            yield return JsonSerializer.Serialize(new { t = "img", k = "radio", w = size, h = size, o = off, d = Convert.ToBase64String(rgb565, off, n) });
+            // Base64 enthält "+": die Standardeinstellung schreibt es als + (6 statt 1 Zeichen). Mit vielen "+" wurde die Zeile
+            // länger als die 1024 Byte des Geräts, es schnitt sie ab und verlor das Stück (nur bei manchen Bildern, daher "nicht immer").
+            yield return JsonSerializer.Serialize(new { t = "img", k = "radio", w = size, h = size, o = off, d = Convert.ToBase64String(rgb565, off, n) }, ImageOptions);
         }
     }
 

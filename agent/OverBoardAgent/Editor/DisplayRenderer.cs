@@ -34,6 +34,8 @@ public sealed class PreviewOptions
     public IReadOnlyList<OverBoardAgent.Core.CalLine>? Calendar;
     /// <summary>Radio-Kacheln: Sender, Titel, ob es spielt. Null = Beispiel.</summary>
     public (string Station, string Title, bool Playing)? Radio;
+    /// <summary>Aufgezeichnete Werte der Verlaufs-Kacheln (neueste zuletzt, höchstens 60). Null = feste Beispiellinie.</summary>
+    public IReadOnlyDictionary<TileModel, IReadOnlyList<double>>? ChartHistory;
     public Rect? Ghost;                                   // Zielposition beim Ziehen
     public bool GhostValid = true;
 }
@@ -178,7 +180,8 @@ public static class DisplayRenderer
         var pageIndex = Math.Clamp(options.Page, 0, cfg.Pages.Count - 1);
         var page = cfg.Pages[pageIndex];
         if (options.ShowGrid) AddGuides(root, page);
-        foreach (var tile in page.Tiles) AddTile(root, page, tile, th, cfg.Language, options.On.Contains(tile), options.States, options.Calendar, options.Radio);
+        foreach (var tile in page.Tiles) AddTile(root, page, tile, th, cfg.Language, options.On.Contains(tile), options.States, options.Calendar, options.Radio,
+            options.ChartHistory != null && options.ChartHistory.TryGetValue(tile, out var hist) ? hist : null, options.ChartHistory != null);
         if (cfg.Pages.Count > 1) AddNav(root, cfg, pageIndex, th);
 
         if (options.Selected != null && page.Tiles.Contains(options.Selected)) AddSelection(root, TileRect(page, options.Selected));
@@ -254,7 +257,8 @@ public static class DisplayRenderer
     }
 
     private static void AddTile(Canvas root, PageModel page, TileModel t, ThemeColors th, string language, bool on,
-        IReadOnlyDictionary<string, string>? states, IReadOnlyList<OverBoardAgent.Core.CalLine>? calendar, (string Station, string Title, bool Playing)? radio)
+        IReadOnlyDictionary<string, string>? states, IReadOnlyList<OverBoardAgent.Core.CalLine>? calendar, (string Station, string Title, bool Playing)? radio,
+        IReadOnlyList<double>? history = null, bool recording = false)
     {
         var rect = TileRect(page, t);
         // Echter Zustand, wenn bekannt; sonst (ohne Quelle oder ohne Verbindung) Beispielwerte
@@ -292,7 +296,7 @@ public static class DisplayRenderer
         }
         else if (t.IsChart)
         {
-            AddChartTile(inner, t, th, language, w, h, title, hasLive ? ValueFormatter.Format(t, liveState, language) : null);
+            AddChartTile(inner, t, th, language, w, h, title, hasLive ? ValueFormatter.Format(t, liveState, language) : null, history, recording);
         }
         else if (!t.IsButton)
         {
@@ -356,7 +360,8 @@ public static class DisplayRenderer
     }
 
     /// <summary>Verlaufs-Kachel: Titel links, aktueller Wert rechts, darunter die Linie (hier eine Beispiellinie). Masse wie in ui.c.</summary>
-    private static void AddChartTile(Canvas inner, TileModel t, ThemeColors th, string language, double w, double h, string title, string? live)
+    private static void AddChartTile(Canvas inner, TileModel t, ThemeColors th, string language, double w, double h, string title, string? live,
+        IReadOnlyList<double>? history = null, bool recording = false)
     {
         var narrow = w < 150;
         PutText(inner, title, TextFont, narrow ? 14 : 20, th.Title, _ => new Point(Pad, Pad));
@@ -372,12 +377,33 @@ public static class DisplayRenderer
         // feine waagrechte Linien (3 Teiler wie auf dem Display)
         for (var i = 1; i <= 3; i++)
             Put(inner, new Rectangle { Width = cw, Height = 1, Fill = new SolidColorBrush(th.Nav) }, Pad, y0 + ch * i / 4.0);
-        // Beispiellinie
         var points = new List<Point>();
-        for (var i = 0; i < 60; i++)
+        if (recording)
         {
-            var v = 0.5 + 0.28 * Math.Sin(i / 6.0) + 0.14 * Math.Sin(i / 2.3 + 1);
-            points.Add(new Point(Pad + cw * i / 59.0, y0 + ch * (1 - Math.Clamp(v, 0.05, 0.95))));
+            // Echte Werte wie auf dem Display: neue Punkte kommen rechts dazu, die Linie wächst von rechts nach links
+            if (history == null || history.Count < 2) return;
+            var n = history.Count;
+            double lo = 0, hi = 100;
+            if (t.EffectiveFormat != "percent")                      // Prozent: Skala 0 bis 100, sonst passt sie sich den Werten an
+            {
+                lo = history.Min();
+                hi = history.Max();
+                if (hi - lo < 1e-9) { lo -= 1; hi += 1; }
+            }
+            for (var i = 0; i < n; i++)
+            {
+                var frac = Math.Clamp((history[i] - lo) / (hi - lo), 0, 1);
+                points.Add(new Point(Pad + cw * (60 - n + i) / 59.0, y0 + ch * (1 - frac)));
+            }
+        }
+        else
+        {
+            // Beispiellinie (ohne echte Werte)
+            for (var i = 0; i < 60; i++)
+            {
+                var v = 0.5 + 0.28 * Math.Sin(i / 6.0) + 0.14 * Math.Sin(i / 2.3 + 1);
+                points.Add(new Point(Pad + cw * i / 59.0, y0 + ch * (1 - Math.Clamp(v, 0.05, 0.95))));
+            }
         }
         Put(inner, new Avalonia.Controls.Shapes.Polyline { Points = points, Stroke = new SolidColorBrush(TileColor(t.Color, th)), StrokeThickness = 2, StrokeLineCap = PenLineCap.Round }, 0, 0);
     }

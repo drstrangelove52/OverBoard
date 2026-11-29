@@ -44,7 +44,7 @@ Prüfung ab, unbekannte Aktionen meldet sie als Hinweis.
   "brightness": 80,
   "hold_ms": 600,
   "idle": { "timeout_s": 60, "brightness": 8, "move_s": 60, "off_s": 0, "values": [] },
-  "sound": { "volume": 60, "click": true, "click_volume": 30 },
+  "sound": { "volume": 60, "click": true, "click_volume": 30, "click_style": "soft" },
   "power": { "pc_away": false, "pc_away_delay_s": 30 },
   "pages": [ { "title": "Haus", "icon": "home", "rows": 4, "tiles": [ … ] } ]
 }
@@ -54,6 +54,7 @@ Prüfung ab, unbekannte Aktionen meldet sie als Hinweis.
 - `language` (`de`/`en`) und `theme` (`dark`/`light`) gelten fürs ganze Display.
 - Titel sind **einfacher Text** (oder `{"de": "...", "en": "..."}`, in diesem Fall gilt die passende Sprache). Ein Zeilenumbruch im Titel ist `\n`.
 - Einstellungen zu Ruhemodus, Töne und Energiesparen stehen auf der Seite **Gerät** im Programm. Der Assistent ändert sie nur, wenn die Person es verlangt.
+- Klangart des Tastenklicks (`sound.click_style`): `soft` (Standard), `ibm` (alte IBM-Tastatur), `glass`, `pop`, `wood`. Im Programm unter **Gerät**, Töne: Die Auswahl spielt die Klangart sofort auf dem Display ab.
 
 ### Seite
 
