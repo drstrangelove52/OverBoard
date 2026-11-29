@@ -26,6 +26,7 @@ public partial class FirmwarePanel : UserControl
         _core = core;
         ApplyTexts();
         InstallButton.Click += async (_, _) => await InstallAsync();
+        UsbButton.Click += async (_, _) => await UsbUpdateAsync();
         _core.Link.ConnectionChanged += (_, _) => Dispatcher.UIThread.Post(UpdateInstalled);
         // Kabel einstecken oder abziehen: die Anzeige folgt von selbst (nur solange das Fenster offen ist)
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
@@ -37,7 +38,8 @@ public partial class FirmwarePanel : UserControl
 
     public void ApplyTexts()
     {
-        InstallButton.Content = Strings.Get("fw.install");
+        InstallButton.Content = Strings.Get("fw.install.uart");
+        UsbButton.Content = Strings.Get("fw.install.usb");
         UpdateInstalled();
         UpdateAvailable();
     }
@@ -89,6 +91,51 @@ public partial class FirmwarePanel : UserControl
             AvailableText.Text = text;
         }
         InstallButton.IsEnabled = _package != null && !_busy;
+        // Per USB nur, wenn das Gerät verbunden ist und die Firmware es kann (ältere Firmware: einmal über UART)
+        UsbButton.IsVisible = _core?.Link.Device is { Ota: true } && _core.Link.IsConnected;
+        UsbButton.IsEnabled = _package != null && !_busy;
+    }
+
+    /// <summary>Firmware-Update über die USB-Verbindung (A/B-Update mit Rückfall).</summary>
+    private async Task UsbUpdateAsync()
+    {
+        if (_package == null || _busy || _core == null || Owner == null || !_core.Link.IsConnected) return;
+        var app = _package.Files.FirstOrDefault(f => f.Offset.Equals("0x10000", StringComparison.OrdinalIgnoreCase));
+        var imagePath = app.File == null ? null : Path.Combine(_package.Dir, app.File.Replace('/', Path.DirectorySeparatorChar));
+        if (imagePath == null || !File.Exists(imagePath))
+        {
+            Result(Strings.Get("fw.err.noimage"), error: true);
+            return;
+        }
+        if (!await ConfirmAsync(Strings.Format("fw.confirm.usb", _package.Version ?? "?", _core.Link.Device?.Firmware ?? "?", _package.BuiltAt ?? "?"), Strings.Get("fw.install.usb"))) return;
+
+        _busy = true;
+        UpdateAvailable();
+        Progress.IsVisible = true;
+        Progress.Value = 0;
+        Result(Strings.Get("fw.running.usb"));
+        LogText.Text = "";
+        try
+        {
+            var image = await File.ReadAllBytesAsync(imagePath);
+            var progress = new Progress<int>(p => Progress.Value = p);
+            var (ok, error) = await _core.Link.UpdateFirmwareAsync(image, progress);
+            if (ok)
+            {
+                Progress.Value = 100;
+                Result(Strings.Get("fw.done.usb"), ok: true);
+            }
+            else Result(error ?? "?", error: true);
+        }
+        catch (Exception ex)
+        {
+            Result(Strings.Format("fw.err.failed", ex.Message), error: true);
+        }
+        finally
+        {
+            _busy = false;
+            UpdateAvailable();
+        }
     }
 
     /// <summary>Die Firmware, die zu diesem Programm gehört (Ordner "firmware" neben dem Programm).</summary>
@@ -156,7 +203,7 @@ public partial class FirmwarePanel : UserControl
         }
     }
 
-    private async Task<bool> ConfirmAsync(string text)
+    private async Task<bool> ConfirmAsync(string text, string? yesText = null)
     {
         if (Owner == null) return false;
         var dialog = new Window
@@ -167,7 +214,7 @@ public partial class FirmwarePanel : UserControl
             CanResize = false,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
         };
-        var yes = new Button { Content = Strings.Get("fw.install"), MinWidth = 120, Classes = { "accent" } };
+        var yes = new Button { Content = yesText ?? Strings.Get("fw.install"), MinWidth = 120, Classes = { "accent" } };
         var no = new Button { Content = Strings.Get("edit.cancel"), MinWidth = 90 };
         dialog.Content = new StackPanel
         {

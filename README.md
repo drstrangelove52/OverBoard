@@ -85,6 +85,12 @@ stellst du auf der Seite **Gerät** ein.
 Das Programm sucht höchstens einmal täglich nach einer neuen Version. Das lässt sich auf der Seite **Programm** abschalten.
 Ein Update bringt die passende Firmware mit und wird erst nach einem Klick installiert.
 
+**Firmware per USB aktualisieren:** Ab der Firmware, die zwei Programmplätze (A/B) hat, genügt das Kabel in der Buchse
+**USB 2.0**: Auf der Seite **Gerät** erscheint *Per USB aktualisieren*. Das Gerät schreibt die neue Firmware in den freien
+Platz und startet neu. Meldet sie sich nicht innerhalb von etwa 90 Sekunden beim Programm, kehrt das Gerät von selbst zur
+bisherigen zurück. Einmalig über **UART** installiert werden muss: ein neues Display und der Umstieg von einer älteren
+Firmware ohne A/B-Plätze (die Partitionstabelle lässt sich nur über UART ändern). Kacheln bleiben dabei erhalten.
+
 ## Wenn etwas nicht klappt
 
 - **Das Gerät verbindet sich nicht:** Prüfe, dass das Kabel in der Buchse **USB 2.0** steckt (die Buchse **UART** ist nur zum

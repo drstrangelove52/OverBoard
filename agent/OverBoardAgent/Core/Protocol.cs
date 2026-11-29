@@ -56,7 +56,7 @@ public static class Protocol
 }
 
 /// <summary>Daten, die das Gerät in seinem hello mitschickt.</summary>
-public sealed record DeviceInfo(string Device, string Firmware, int Width, int Height, string Language, int Proto = 1)
+public sealed record DeviceInfo(string Device, string Firmware, int Width, int Height, string Language, int Proto = 1, bool Ota = false)
 {
     /// <summary>Firmware und Programm sprechen dieselbe Protokollversion.</summary>
     public bool ProtocolMatches => Proto == Protocol.Version;

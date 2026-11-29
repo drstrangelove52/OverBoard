@@ -41,6 +41,7 @@ public sealed class DeviceLink : IDisposable
     {
         var port = _port;
         if (port == null) return;
+        if (_otaBusy && !line.StartsWith("{\"t\":\"ota_", StringComparison.Ordinal)) return;   // beim Firmware-Update ist das Gerät nur dafür da
         try
         {
             lock (_txLock) port.Write(line + "\n");
@@ -186,7 +187,8 @@ public sealed class DeviceLink : IDisposable
                 root.TryGetProperty("w", out var w) ? w.GetInt32() : 0,
                 root.TryGetProperty("h", out var h) ? h.GetInt32() : 0,
                 root.TryGetProperty("lang", out var l) ? l.GetString() ?? "" : "",
-                root.TryGetProperty("v", out var pv) && pv.ValueKind == JsonValueKind.Number ? pv.GetInt32() : 1);
+                root.TryGetProperty("v", out var pv) && pv.ValueKind == JsonValueKind.Number ? pv.GetInt32() : 1,
+                root.TryGetProperty("ota", out var ota) && ota.ValueKind == JsonValueKind.True);
         }
         catch
         {
@@ -274,13 +276,6 @@ public sealed class DeviceLink : IDisposable
                     if (!ok) _cfgAck?.TrySetException(new IOException(error ?? "Das Gerät hat die Konfiguration abgelehnt"));
                     break;
                 }
-                case "creds_result":
-                {
-                    var ok = root.GetProperty("ok").GetBoolean();
-                    var error = root.TryGetProperty("error", out var e) ? e.GetString() : null;
-                    _haResult?.TrySetResult((ok, error));
-                    break;
-                }
                 case "img_ack":                         // Senderlogo/Cover: fertig übernommen (ok) oder vom Gerät verworfen
                 {
                     var imgOk = root.TryGetProperty("ok", out var okEl) && okEl.GetBoolean();
@@ -288,6 +283,24 @@ public sealed class DeviceLink : IDisposable
                     _imgAck?.TrySetResult(imgOk);
                 }
                     break;
+                case "ota_ack":
+                    _otaAck?.TrySetResult(root.GetProperty("off").GetInt32());
+                    break;
+                case "ota_result":
+                {
+                    var ok = root.GetProperty("ok").GetBoolean();
+                    var error = root.TryGetProperty("error", out var e) ? e.GetString() : null;
+                    _otaResult?.TrySetResult((ok, error));
+                    if (!ok) _otaAck?.TrySetException(new IOException(error ?? "Das Gerät hat das Update abgelehnt"));
+                    break;
+                }
+                case "creds_result":
+                {
+                    var ok = root.GetProperty("ok").GetBoolean();
+                    var error = root.TryGetProperty("error", out var e) ? e.GetString() : null;
+                    _haResult?.TrySetResult((ok, error));
+                    break;
+                }
                 case "status":
                 {
                     var status = new DeviceStatus(root.GetProperty("wifi").GetBoolean(), root.GetProperty("ha").GetBoolean(), root.GetProperty("mqtt").GetBoolean());
@@ -392,6 +405,60 @@ public sealed class DeviceLink : IDisposable
         {
             return (false, ex.Message);
         }
+    }
+
+    // ---- Firmware-Update per USB ----------------------------------------------------------------
+
+    private const int OtaChunkBytes = 600;              // Rohbytes je Stück (Base64 800 Zeichen, bleibt unter der Zeilengrenze von 1024)
+    private volatile bool _otaBusy;
+    private TaskCompletionSource<int>? _otaAck;
+
+    private TaskCompletionSource<(bool Ok, string? Error)>? _otaResult;
+
+    /// <summary>
+    /// Überträgt ein Firmware-Abbild (overboard.bin) in den freien Programmplatz des Geräts, das danach neu startet.
+    /// Meldet sich die neue Firmware nicht beim Programm, kehrt das Gerät von selbst zur alten zurück.
+    /// <paramref name="progress"/> bekommt 0 bis 100.
+    /// </summary>
+    public async Task<(bool Ok, string? Error)> UpdateFirmwareAsync(byte[] image, IProgress<int>? progress = null, CancellationToken ct = default)
+    {
+        if (!IsConnected) return (false, "Kein Gerät verbunden");
+        if (Device is { Ota: false }) return (false, "Diese Firmware kann nicht per USB aktualisiert werden (erst einmal über UART installieren)");
+        var sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(image)).ToLowerInvariant();
+        var result = new TaskCompletionSource<(bool Ok, string? Error)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _otaResult = result;
+        _otaBusy = true;
+        try
+        {
+            await OtaStepAsync($"{{\"t\":\"ota_begin\",\"size\":{image.Length},\"sha\":\"{sha}\"}}", 0, 8000, ct);
+            for (var offset = 0; offset < image.Length; offset += OtaChunkBytes)
+            {
+                var n = Math.Min(OtaChunkBytes, image.Length - offset);
+                var b64 = Convert.ToBase64String(image, offset, n);
+                await OtaStepAsync($"{{\"t\":\"ota_data\",\"off\":{offset},\"d\":\"{b64}\"}}", offset + n, 5000, ct);
+                progress?.Report((int)((long)(offset + n) * 100 / image.Length));
+            }
+            Send("{\"t\":\"ota_end\"}");
+            return await WaitAsync(result.Task, 20000, ct);
+        }
+        catch (Exception ex) when (ex is IOException or TimeoutException)
+        {
+            Send("{\"t\":\"ota_abort\"}");
+            return (false, ex.Message);
+        }
+        finally
+        {
+            _otaBusy = false;
+        }
+    }
+
+    private async Task OtaStepAsync(string line, int expectedOffset, int timeoutMs, CancellationToken ct)
+    {
+        var ack = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _otaAck = ack;
+        Send(line);
+        var offset = await WaitAsync(ack.Task, timeoutMs, ct);
+        if (offset != expectedOffset) throw new IOException($"Unerwartete Bestätigung ({offset} statt {expectedOffset})");
     }
 
     /// <summary>Setzt die Konfiguration des Geräts auf die eingebaute Standardkonfiguration zurück.</summary>

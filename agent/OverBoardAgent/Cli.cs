@@ -15,7 +15,7 @@ namespace OverBoardAgent;
 internal static class Cli
 {
     private static readonly string[] Commands =
-        ["--validate", "--send", "--get", "--list-icons", "--list-actions", "--list-sources", "--list-entities", "--help-cli"];
+        ["--validate", "--send", "--get", "--ota", "--list-icons", "--list-actions", "--list-sources", "--list-entities", "--help-cli"];
 
     public static bool IsCli(string[] args) => args.Any(a => Commands.Contains(a, StringComparer.OrdinalIgnoreCase));
 
@@ -59,6 +59,7 @@ internal static class Cli
                 "--list-entities" => await ListEntitiesAsync(rest),
                 "--send" => await SendAsync(rest),
                 "--get" => await GetAsync(rest),
+                "--ota" => await OtaAsync(rest),
                 _ => Help(),
             };
         }
@@ -76,6 +77,7 @@ internal static class Cli
             OverBoardAgent.exe --export-preview <datei.json> <bild.png> [Seite]   Display als Bild zeichnen (Seite ab 0)
             OverBoardAgent.exe --send <datei.json>                Konfiguration auf das Display schicken (Programm muss laufen)
             OverBoardAgent.exe --get <datei.json>                 Konfiguration vom Display holen
+            OverBoardAgent.exe --ota <overboard.bin>              Firmware per USB aktualisieren (Test, Skripte)
             OverBoardAgent.exe --list-icons [Filter]              Symbolnamen
             OverBoardAgent.exe --list-actions                     Aktionen für Tasten (pc:<Kennung>), eingebaute und eigene
             OverBoardAgent.exe --list-sources                     PC-Werte für Anzeige-Kacheln (pc:<Kennung>)
@@ -196,6 +198,19 @@ internal static class Cli
         return 1;
     }
 
+    private static async Task<int> OtaAsync(string[] rest)
+    {
+        var file = Path.GetFullPath(Arg(rest, "die Firmware-Datei (overboard.bin)"));
+        var reply = await AskRunningAsync(new { cmd = "ota", path = file });
+        if (reply.GetProperty("ok").GetBoolean())
+        {
+            Console.WriteLine("Firmware übertragen, das Gerät startet neu.");
+            return 0;
+        }
+        Console.Error.WriteLine("Nicht aktualisiert: " + (reply.TryGetProperty("error", out var e) ? e.GetString() : "?"));
+        return 1;
+    }
+
     private static async Task<int> GetAsync(string[] rest)
     {
         var file = Arg(rest, "die Datei");
@@ -248,8 +263,7 @@ internal static class Cli
                     using var reader = new StreamReader(server, new UTF8Encoding(false), false, 4096, leaveOpen: true);
                     using var writer = new StreamWriter(server, new UTF8Encoding(false), 4096, leaveOpen: true) { AutoFlush = true };
                     var line = await reader.ReadLineAsync(cts.Token);
-                    var response = line == null ? Fail("leere Anfrage") : await HandleAsync(core, line, cts.Token);
-                    await writer.WriteLineAsync(response);
+                    var response = line == null ? Fail("leere Anfrage") : await HandleAsync(core, line, cts.Token);                    await writer.WriteLineAsync(response);
                 }
                 catch (Exception ex)
                 {
@@ -285,6 +299,15 @@ internal static class Cli
                 if (errors.Count > 0) return Fail(string.Join("; ", errors.Take(5)));
                 var (ok, error) = await core.SetConfigAsync(config.ToJson(), null, ct);   // null = Befehlszeile (der Editor merkt es)
                 Log.Info(ok ? "Konfiguration über die Kommandozeile gesendet" : $"Konfiguration (Kommandozeile) nicht gesendet: {error}");
+                return ok ? JsonSerializer.Serialize(new { ok = true }) : Fail(error ?? "unbekannt");
+            }
+            if (cmd == "ota")
+            {
+                // Firmware-Update per USB (zum Testen und fuer Skripte): dauert einige Minuten, daher ohne die 30-s-Grenze
+                var path = doc.RootElement.GetProperty("path").GetString() ?? "";
+                if (!File.Exists(path)) return Fail("Datei nicht gefunden: " + path);
+                var (ok, error) = await core.Link.UpdateFirmwareAsync(await File.ReadAllBytesAsync(path), null, CancellationToken.None);
+                Log.Info(ok ? "Firmware per Kommandozeile aktualisiert" : $"Firmware-Update (Kommandozeile) fehlgeschlagen: {error}");
                 return ok ? JsonSerializer.Serialize(new { ok = true }) : Fail(error ?? "unbekannt");
             }
             return Fail("unbekannter Befehl");

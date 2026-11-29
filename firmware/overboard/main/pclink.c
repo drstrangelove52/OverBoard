@@ -16,6 +16,7 @@
 #include "mbedtls/base64.h"
 #include "net.h"
 #include "notify.h"
+#include "ota.h"
 #include "tinyusb.h"
 #include "tusb_cdc_acm.h"
 #include "esp_app_desc.h"
@@ -119,6 +120,7 @@ static void send_hello(void)
     cJSON_AddNumberToObject(o, "w", 1024);
     cJSON_AddNumberToObject(o, "h", 600);
     cJSON_AddStringToObject(o, "lang", i18n_get() == LANG_EN ? "en" : "de");
+    cJSON_AddBoolToObject(o, "ota", true);                                   // kann Firmware-Update per USB
     send_json(o);
     cJSON_Delete(o);
 }
@@ -338,6 +340,7 @@ static void handle_line(const char *line)
         ESP_LOGI(TAG, "hello vom PC '%s'", cJSON_IsString(pc) ? pc->valuestring : "?");
         send_hello();
         set_linked(true);
+        ota_confirm();                                                       // neue Firmware hat das PC-Programm erreicht
     } else if (!s_linked) {
         ESP_LOGW(TAG, "Nachricht '%s' vor hello verworfen", type);
     } else if (!strcmp(type, "ping")) {
@@ -345,6 +348,8 @@ static void handle_line(const char *line)
         cJSON_AddStringToObject(o, "t", "pong");
         send_json(o);
         cJSON_Delete(o);
+    } else if (ota_handle(type, root)) {
+        // Firmware-Update (ota.c)
     } else if (!strcmp(type, "pc")) {
         // Zustand des PCs vom Programm: {"t":"pc","away":true} (schlaeft, gesperrt, wird heruntergefahren) oder false
         const cJSON *away = cJSON_GetObjectItem(root, "away");
@@ -542,6 +547,8 @@ esp_err_t pclink_start(void)
         return err;
     }
     if (xTaskCreate(link_task, "pclink", 16384, NULL, 5, NULL) != pdPASS) return ESP_FAIL;
+    ota_set_sender(tx_line);
+    ota_boot_check();
     ESP_LOGI(TAG, "USB-Verbindung bereit (Buchse USB 2.0)");
     return ESP_OK;
 }
