@@ -61,6 +61,8 @@ public partial class EditorWindow : Window
     private bool _sending;
     private bool _sendAgain;
     private bool _dirty;
+    private int _knownVersion = -1;     // Stand des Displays, den der Editor kennt (AgentCore.ConfigVersion)
+    private bool _conflictOpen;        // Rückfrage wegen fremder Änderung ist gerade offen
     private readonly DispatcherTimer _sendTimer = new() { Interval = TimeSpan.FromMilliseconds(450) };
 
     // Ziehen
@@ -107,6 +109,7 @@ public partial class EditorWindow : Window
         ShowPage(0);
         UpdateConnection();
         _core.Link.ConnectionChanged += OnConnectionChanged;
+        _core.ConfigReplaced += OnConfigReplaced;
 
         _sendTimer.Tick += async (_, _) =>
         {
@@ -140,6 +143,7 @@ public partial class EditorWindow : Window
             _core.Platform.StateChanged -= OnPcStateChanged;
             _core.Actions.Changed -= OnActionsChanged;
             _core.Link.ConnectionChanged -= OnConnectionChanged;
+            _core.ConfigReplaced -= OnConfigReplaced;
             ActionsPage.Detach();
             RadioPage.Detach();
         };
@@ -877,7 +881,9 @@ public partial class EditorWindow : Window
         {
             try
             {
+                var version = _core.ConfigVersion;
                 SetConfig(ConfigModel.Parse(await _core.Link.GetConfigAsync()), resetHistory: true);
+                _knownVersion = version;
                 Status(T("Konfiguration vom Gerät geladen.", "Configuration loaded from the device."), ok: true);
                 return;
             }
@@ -897,11 +903,13 @@ public partial class EditorWindow : Window
         try
         {
             Status(T("Lade vom Gerät …", "Loading from device …"));
+            var version = _core.ConfigVersion;
             var loaded = ConfigModel.Parse(await _core.Link.GetConfigAsync());
             Touch(null);
             PushUndo();
             SetConfig(loaded, resetHistory: false);
             _dirty = false;
+            _knownVersion = version;
             Status(T("Konfiguration vom Gerät geladen.", "Configuration loaded from the device."), ok: true);
         }
         catch (Exception ex)
@@ -1629,14 +1637,21 @@ public partial class EditorWindow : Window
             else Status(T("Kein Gerät verbunden – wird nicht gesendet.", "No device connected – not sent."), error: true);
             return;
         }
+        if (_knownVersion >= 0 && _core.ConfigVersion != _knownVersion)
+        {
+            // Das Display hat inzwischen einen anderen Stand (Befehlszeile, Claude …): nicht einfach überschreiben
+            await ResolveConflictAsync();
+            return;
+        }
         _sending = true;
         try
         {
-            var (ok, error) = await _core.Link.SetConfigAsync(outgoing.ToJson());
+            var (ok, error) = await _core.SetConfigAsync(outgoing.ToJson(), this);
             Log.Info($"Editor: Senden {(ok ? "ok" : "Fehler " + error)}");
             if (ok)
             {
                 _dirty = false;
+                _knownVersion = _core.ConfigVersion;
                 Status(T("Auf dem Gerät angewendet und gespeichert.", "Applied and stored on the device."), ok: true);
             }
             else
@@ -1659,17 +1674,100 @@ public partial class EditorWindow : Window
         }
     }
 
+    /// <summary>Jemand anderes (Befehlszeile, Claude) hat die Konfiguration auf dem Display ersetzt.</summary>
+    private void OnConfigReplaced(object? origin)
+    {
+        if (ReferenceEquals(origin, this)) return;
+        Dispatcher.UIThread.Post(async () =>
+        {
+            if (!_dirty && !_sending)
+            {
+                // nichts Eigenes offen: den neuen Stand einfach übernehmen
+                await LoadFromDeviceAsync();
+                Status(T("Das Display wurde von außen geändert – der neue Stand ist geladen.", "The display was changed elsewhere – the new state has been loaded."), ok: true);
+            }
+            else
+            {
+                await ResolveConflictAsync();
+            }
+        });
+    }
+
+    /// <summary>Eigene, noch nicht gesendete Änderungen treffen auf einen neueren Stand des Displays: nachfragen statt überschreiben.</summary>
+    private async Task ResolveConflictAsync()
+    {
+        if (_conflictOpen) return;
+        _conflictOpen = true;
+        try
+        {
+            var load = await ChoiceAsync(
+                T("Das Display hat inzwischen einen anderen Stand (zum Beispiel über die Befehlszeile geändert). Deine Änderungen hier sind noch nicht gesendet.\n\nWas soll passieren?",
+                  "The display has changed in the meantime (for example via the command line). Your changes here have not been sent yet.\n\nWhat should happen?"),
+                T("Vom Gerät laden (meine Änderungen verwerfen)", "Load from device (discard my changes)"),
+                T("Meinen Stand senden (Display überschreiben)", "Send my version (overwrite display)"));
+            if (load)
+            {
+                await LoadFromDeviceAsync();
+            }
+            else
+            {
+                _knownVersion = _core!.ConfigVersion;      // bewusst überschreiben
+                await SendAsync(auto: false);
+            }
+        }
+        finally
+        {
+            _conflictOpen = false;
+        }
+    }
+
+    /// <summary>Frage mit zwei beschrifteten Antworten. True = erste Antwort.</summary>
+    private async Task<bool> ChoiceAsync(string text, string first, string second)
+    {
+        var dialog = new Window
+        {
+            Title = Title,
+            Width = 520,
+            SizeToContent = SizeToContent.Height,
+            CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+        };
+        var a = new Button { Content = first, MinWidth = 90, Classes = { "accent" } };
+        var b = new Button { Content = second, MinWidth = 90 };
+        dialog.Content = new StackPanel
+        {
+            Margin = new Thickness(24),
+            Spacing = 20,
+            Children =
+            {
+                new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap },
+                new StackPanel
+                {
+                    Orientation = Avalonia.Layout.Orientation.Horizontal,
+                    HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right,
+                    Spacing = 10,
+                    Children = { a, b },
+                },
+            },
+        };
+        a.Click += (_, _) => dialog.Close(true);
+        b.Click += (_, _) => dialog.Close(false);
+        return await dialog.ShowDialog<bool>(this);
+    }
+
     private async Task ResetAsync()
     {
         if (!_core!.Link.IsConnected) { Status(T("Kein Gerät verbunden.", "No device connected."), error: true); return; }
         if (!await ConfirmAsync(Strings.Get("cfg.reset.confirm"))) return;
         try
         {
-            var (ok, error) = await _core.Link.ResetConfigAsync();
+            var (ok, error) = await _core.ResetConfigAsync(this);
             if (!ok) { Status(Strings.Format("cfg.error", error ?? "?"), error: true); return; }
+            var version = _core.ConfigVersion;
             Touch(null);
             SetConfig(ConfigModel.Parse(await _core.Link.GetConfigAsync()), resetHistory: false);
             _dirty = false;
+            _knownVersion = version;
             Status(Strings.Get("cfg.reset.done"), ok: true);
         }
         catch (Exception ex)

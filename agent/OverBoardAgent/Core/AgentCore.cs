@@ -116,6 +116,43 @@ public sealed class AgentCore : IDisposable
         }
     }
 
+    // ---- Konfiguration: alle Sendungen (Editor, Befehlszeile) laufen hier durch, damit ein offener Editor merkt,
+    // wenn das Display einen neueren Stand hat als er selbst (sonst überschreibt er ihn beim nächsten Edit). ----
+
+    private int _configVersion;
+
+    /// <summary>Zählt jede erfolgreich gesendete oder zurückgesetzte Konfiguration.</summary>
+    public int ConfigVersion => Volatile.Read(ref _configVersion);
+
+    /// <summary>Die Konfiguration auf dem Display wurde ersetzt. Argument: wer gesendet hat (z. B. das Editor-Fenster, null = Befehlszeile).</summary>
+    public event Action<object?>? ConfigReplaced;
+
+    public async Task<(bool Ok, string? Error)> SetConfigAsync(string json, object? origin, CancellationToken ct = default)
+    {
+        var result = await Link.SetConfigAsync(json, ct).ConfigureAwait(false);
+        if (result.Ok) Replaced(origin);
+        return result;
+    }
+
+    public async Task<(bool Ok, string? Error)> ResetConfigAsync(object? origin, CancellationToken ct = default)
+    {
+        var result = await Link.ResetConfigAsync(ct).ConfigureAwait(false);
+        if (result.Ok) Replaced(origin);
+        return result;
+    }
+
+    private void Replaced(object? origin)
+    {
+        Interlocked.Increment(ref _configVersion);
+        var handlers = ConfigReplaced;
+        if (handlers == null) return;
+        foreach (var h in handlers.GetInvocationList().Cast<Action<object?>>())
+        {
+            try { h(origin); }
+            catch (Exception ex) { Log.Warn($"Konfigurationsmeldung: {ex.Message}"); }
+        }
+    }
+
     public IPlatform Platform { get; }
     public DeviceLink Link { get; }
     public ActionStore Actions { get; }

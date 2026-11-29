@@ -283,7 +283,7 @@ internal static class Cli
                 catch (JsonException ex) { return Fail("Kein gültiges JSON: " + ex.Message); }
                 var errors = ConfigValidator.Validate(config);
                 if (errors.Count > 0) return Fail(string.Join("; ", errors.Take(5)));
-                var (ok, error) = await core.Link.SetConfigAsync(config.ToJson(), ct);
+                var (ok, error) = await core.SetConfigAsync(config.ToJson(), null, ct);   // null = Befehlszeile (der Editor merkt es)
                 Log.Info(ok ? "Konfiguration über die Kommandozeile gesendet" : $"Konfiguration (Kommandozeile) nicht gesendet: {error}");
                 return ok ? JsonSerializer.Serialize(new { ok = true }) : Fail(error ?? "unbekannt");
             }
