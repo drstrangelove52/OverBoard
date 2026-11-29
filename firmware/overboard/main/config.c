@@ -63,6 +63,7 @@ static const ob_config_t k_default = {
     .sound_volume = 40,
     .click = true,
     .click_volume = 30,
+    .click_style = 0,
     .pages = k_pages,
     .n_pages = (int)(sizeof(k_pages) / sizeof(k_pages[0])),
 };
@@ -141,6 +142,21 @@ static int find_name(const char *s, const char *const *names, int n)
 // JSON lesen und pruefen
 // ================================================================================================
 #define FAIL(...) do { snprintf(err, err_len, __VA_ARGS__); goto fail; } while (0)
+
+static const char *const k_click_names[CLICK_STYLES] = { "soft", "ibm", "glass", "pop", "wood" };
+
+int config_click_style_index(const char *name)
+{
+    if (!name) return -1;
+    for (int i = 0; i < CLICK_STYLES; i++)
+        if (!strcmp(name, k_click_names[i])) return i;
+    return -1;
+}
+
+const char *config_click_style_name(int index)
+{
+    return (index >= 0 && index < CLICK_STYLES) ? k_click_names[index] : k_click_names[0];
+}
 
 // Farbe "#RRGGBB" lesen (fehlt der Schluessel oder ist der Text leer: 0 = Akzentfarbe des Designs)
 static bool read_color(const cJSON *o, const char *key, uint32_t *out, const char *where, char *err, size_t err_len)
@@ -279,11 +295,19 @@ ob_config_t *config_parse(const char *json, size_t len, char *err, size_t err_le
     cfg->sound_volume = 40;
     cfg->click = true;
     cfg->click_volume = 30;
+    cfg->click_style = 0;
     const cJSON *snd = cJSON_GetObjectItem(root, "sound");
     if (snd) {
         if (!cJSON_IsObject(snd)) FAIL("Konfiguration: 'sound' muss ein Objekt sein");
         if (!read_int(snd, "volume", 0, 100, 40, &cfg->sound_volume, "sound", err, err_len)) goto fail;
         if (!read_int(snd, "click_volume", 0, 100, 30, &cfg->click_volume, "sound", err, err_len)) goto fail;
+        cfg->click_style = 0;
+        const cJSON *cs = cJSON_GetObjectItem(snd, "click_style");
+        if (cs) {
+            if (!cJSON_IsString(cs)) FAIL("sound: 'click_style' muss ein Text sein (soft, ibm, glass, pop, wood)");
+            int idx = config_click_style_index(cs->valuestring);
+            cfg->click_style = idx < 0 ? 0 : idx;          // fruehere oder unbekannte Klangart (z. B. "staged"): weicher Standard, die Konfiguration bleibt gueltig
+        }
         const cJSON *ck = cJSON_GetObjectItem(snd, "click");
         if (ck) {
             if (!cJSON_IsBool(ck)) FAIL("sound: 'click' muss true oder false sein");
@@ -538,6 +562,7 @@ char *config_serialize(const ob_config_t *cfg)
     cJSON_AddNumberToObject(snd, "volume", cfg->sound_volume);
     cJSON_AddBoolToObject(snd, "click", cfg->click);
     cJSON_AddNumberToObject(snd, "click_volume", cfg->click_volume);
+    cJSON_AddStringToObject(snd, "click_style", config_click_style_name(cfg->click_style));
     cJSON *idle = cJSON_AddObjectToObject(root, "idle");
     cJSON_AddNumberToObject(idle, "timeout_s", cfg->idle_s);
     cJSON_AddNumberToObject(idle, "brightness", cfg->idle_brightness);

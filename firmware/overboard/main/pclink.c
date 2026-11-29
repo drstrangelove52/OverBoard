@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "cJSON.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -371,7 +372,13 @@ static void handle_line(const char *line)
             if (cJSON_IsString(d) && d->valuestring[0] &&
                 mbedtls_base64_decode(raw, sizeof(raw), &olen, (const unsigned char *)d->valuestring, strlen(d->valuestring)) != 0)
                 olen = 0;
-            ui_radio_image(w->valueint, h->valueint, o->valueint, raw, (int)olen);
+            int img = ui_radio_image(w->valueint, h->valueint, o->valueint, raw, (int)olen);
+            if (img != 0) {                           // Bild fertig (1) oder verworfen (< 0, mit Grund): der PC kann es wiederholen
+                char ack[96];
+                snprintf(ack, sizeof(ack), "{\"t\":\"img_ack\",\"ok\":%s,\"why\":%d,\"psram\":%u}", img > 0 ? "true" : "false", img,
+                         (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+                tx_line(ack);
+            }
         }
     } else if (!strcmp(type, "cal")) {
         // Kalendertermine vom PC-Programm: {"t":"cal","e":[["2026-11-17","18:30","Titel"],["2026-11-18","","Ganztaegig"]]}

@@ -837,12 +837,12 @@ void ui_set_radio(const char *station, const char *title, bool on)
     lvgl_port_unlock();
 }
 
-void ui_radio_image(int w, int h, int off, const uint8_t *data, int len)
+int ui_radio_image(int w, int h, int off, const uint8_t *data, int len)
 {
     if (w == 0 || h == 0) {                           // Logo entfernen
         free(s_radio_wip);
         s_radio_wip = NULL;
-        if (!lvgl_port_lock(1000)) return;
+        if (!lvgl_port_lock(1000)) return -1;
         if (s_radio_buf) {
             lv_image_cache_drop(&s_radio_dsc);
             for (int i = 0; i < s_n_tiles; i++) if (s_tiles[i].r_img) lv_obj_add_flag(s_tiles[i].r_img, LV_OBJ_FLAG_HIDDEN);
@@ -850,32 +850,36 @@ void ui_radio_image(int w, int h, int off, const uint8_t *data, int len)
             s_radio_buf = NULL;
         }
         lvgl_port_unlock();
-        return;
+        return 1;
     }
     int total = RADIO_IMG * RADIO_IMG * 2;
-    if (w != RADIO_IMG || h != RADIO_IMG || off < 0 || len <= 0 || off + len > total) return;
+    if (w != RADIO_IMG || h != RADIO_IMG || off < 0 || len <= 0 || off + len > total) return -1;
     // Die Stuecke werden ohne LVGL-Sperre gesammelt (das Bild ist noch nicht sichtbar): so staut sich der USB-Empfang nicht
     if (off == 0) {
         free(s_radio_wip);
         s_radio_wip = heap_caps_malloc(total, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         s_radio_wip_got = 0;
+        if (!s_radio_wip) {
+            ESP_LOGW(TAG, "Radio-Logo: kein Speicher fuer %d Bytes", total);
+            return -2;
+        }
     }
-    if (!s_radio_wip) return;
+    if (!s_radio_wip) return 0;                      // das Bild wurde schon verworfen: weitere Stuecke still ignorieren
     if (off != s_radio_wip_got) {                     // ein Stueck ging verloren: Bild verwerfen, nie halb anzeigen
         ESP_LOGW(TAG, "Radio-Logo unvollstaendig (erwartet %d, erhalten %d)", s_radio_wip_got, off);
         free(s_radio_wip);
         s_radio_wip = NULL;
-        return;
+        return -3;
     }
     memcpy(s_radio_wip + off, data, len);
     s_radio_wip_got += len;
-    if (s_radio_wip_got < total) return;
+    if (s_radio_wip_got < total) return 0;
 
     if (!lvgl_port_lock(1000)) {                      // vollstaendig: das neue Bild uebernehmen
         ESP_LOGW(TAG, "LVGL-Sperre nicht erhalten, Radio-Logo verworfen");
         free(s_radio_wip);
         s_radio_wip = NULL;
-        return;
+        return -4;
     }
     for (int i = 0; i < s_n_tiles; i++) if (s_tiles[i].r_img) lv_image_set_src(s_tiles[i].r_img, NULL);
     lv_image_cache_drop(&s_radio_dsc);
@@ -893,6 +897,7 @@ void ui_radio_image(int w, int h, int off, const uint8_t *data, int len)
     for (int i = 0; i < s_n_tiles; i++) radio_refresh(&s_tiles[i]);
     lvgl_port_unlock();
     ESP_LOGI(TAG, "Radio-Logo uebernommen");
+    return 1;
 }
 
 static void build_tile(lv_obj_t *page, tile_t *t, int cell_h)
