@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "cJSON.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -15,6 +16,7 @@
 #include "mbedtls/base64.h"
 #include "net.h"
 #include "notify.h"
+#include "ota.h"
 #include "tinyusb.h"
 #include "tusb_cdc_acm.h"
 #include "esp_app_desc.h"
@@ -118,6 +120,7 @@ static void send_hello(void)
     cJSON_AddNumberToObject(o, "w", 1024);
     cJSON_AddNumberToObject(o, "h", 600);
     cJSON_AddStringToObject(o, "lang", i18n_get() == LANG_EN ? "en" : "de");
+    cJSON_AddBoolToObject(o, "ota", true);                                   // kann Firmware-Update per USB
     send_json(o);
     cJSON_Delete(o);
 }
@@ -337,6 +340,7 @@ static void handle_line(const char *line)
         ESP_LOGI(TAG, "hello vom PC '%s'", cJSON_IsString(pc) ? pc->valuestring : "?");
         send_hello();
         set_linked(true);
+        ota_confirm();                                                       // neue Firmware hat das PC-Programm erreicht
     } else if (!s_linked) {
         ESP_LOGW(TAG, "Nachricht '%s' vor hello verworfen", type);
     } else if (!strcmp(type, "ping")) {
@@ -344,6 +348,8 @@ static void handle_line(const char *line)
         cJSON_AddStringToObject(o, "t", "pong");
         send_json(o);
         cJSON_Delete(o);
+    } else if (ota_handle(type, root)) {
+        // Firmware-Update (ota.c)
     } else if (!strcmp(type, "pc")) {
         // Zustand des PCs vom Programm: {"t":"pc","away":true} (schlaeft, gesperrt, wird heruntergefahren) oder false
         const cJSON *away = cJSON_GetObjectItem(root, "away");
@@ -371,7 +377,13 @@ static void handle_line(const char *line)
             if (cJSON_IsString(d) && d->valuestring[0] &&
                 mbedtls_base64_decode(raw, sizeof(raw), &olen, (const unsigned char *)d->valuestring, strlen(d->valuestring)) != 0)
                 olen = 0;
-            ui_radio_image(w->valueint, h->valueint, o->valueint, raw, (int)olen);
+            int img = ui_radio_image(w->valueint, h->valueint, o->valueint, raw, (int)olen);
+            if (img != 0) {                           // Bild fertig (1) oder verworfen (< 0, mit Grund): der PC kann es wiederholen
+                char ack[96];
+                snprintf(ack, sizeof(ack), "{\"t\":\"img_ack\",\"ok\":%s,\"why\":%d,\"psram\":%u}", img > 0 ? "true" : "false", img,
+                         (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+                tx_line(ack);
+            }
         }
     } else if (!strcmp(type, "cal")) {
         // Kalendertermine vom PC-Programm: {"t":"cal","e":[["2026-11-17","18:30","Titel"],["2026-11-18","","Ganztaegig"]]}
@@ -535,6 +547,8 @@ esp_err_t pclink_start(void)
         return err;
     }
     if (xTaskCreate(link_task, "pclink", 16384, NULL, 5, NULL) != pdPASS) return ESP_FAIL;
+    ota_set_sender(tx_line);
+    ota_boot_check();
     ESP_LOGI(TAG, "USB-Verbindung bereit (Buchse USB 2.0)");
     return ESP_OK;
 }

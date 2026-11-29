@@ -1,4 +1,5 @@
 #include "config.h"
+#include <inttypes.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -62,6 +63,7 @@ static const ob_config_t k_default = {
     .sound_volume = 40,
     .click = true,
     .click_volume = 30,
+    .click_style = 0,
     .pages = k_pages,
     .n_pages = (int)(sizeof(k_pages) / sizeof(k_pages[0])),
 };
@@ -140,6 +142,45 @@ static int find_name(const char *s, const char *const *names, int n)
 // JSON lesen und pruefen
 // ================================================================================================
 #define FAIL(...) do { snprintf(err, err_len, __VA_ARGS__); goto fail; } while (0)
+
+static const char *const k_click_names[CLICK_STYLES] = { "soft", "ibm", "glass", "pop", "wood" };
+
+int config_click_style_index(const char *name)
+{
+    if (!name) return -1;
+    for (int i = 0; i < CLICK_STYLES; i++)
+        if (!strcmp(name, k_click_names[i])) return i;
+    return -1;
+}
+
+const char *config_click_style_name(int index)
+{
+    return (index >= 0 && index < CLICK_STYLES) ? k_click_names[index] : k_click_names[0];
+}
+
+// Farbe "#RRGGBB" lesen (fehlt der Schluessel oder ist der Text leer: 0 = Akzentfarbe des Designs)
+static bool read_color(const cJSON *o, const char *key, uint32_t *out, const char *where, char *err, size_t err_len)
+{
+    *out = 0;
+    const cJSON *it = cJSON_GetObjectItem(o, key);
+    if (!it) return true;
+    const char *t = cJSON_IsString(it) ? it->valuestring : NULL;
+    if (t && !t[0]) return true;
+    bool ok = t && t[0] == '#' && strlen(t) == 7;
+    uint32_t v = 0;
+    for (int i = 1; ok && i < 7; i++) {
+        char c = t[i];
+        int d = (c >= '0' && c <= '9') ? c - '0' : (c >= 'a' && c <= 'f') ? c - 'a' + 10 : (c >= 'A' && c <= 'F') ? c - 'A' + 10 : -1;
+        if (d < 0) ok = false;
+        else v = (v << 4) | (uint32_t)d;
+    }
+    if (!ok) {
+        snprintf(err, err_len, "%s: '%s' muss eine Farbe wie #FFC857 sein", where, key);
+        return false;
+    }
+    *out = v;
+    return true;
+}
 
 static bool read_int(const cJSON *o, const char *key, int lo, int hi, int def, int *out,
                      const char *where, char *err, size_t err_len)
@@ -254,11 +295,19 @@ ob_config_t *config_parse(const char *json, size_t len, char *err, size_t err_le
     cfg->sound_volume = 40;
     cfg->click = true;
     cfg->click_volume = 30;
+    cfg->click_style = 0;
     const cJSON *snd = cJSON_GetObjectItem(root, "sound");
     if (snd) {
         if (!cJSON_IsObject(snd)) FAIL("Konfiguration: 'sound' muss ein Objekt sein");
         if (!read_int(snd, "volume", 0, 100, 40, &cfg->sound_volume, "sound", err, err_len)) goto fail;
         if (!read_int(snd, "click_volume", 0, 100, 30, &cfg->click_volume, "sound", err, err_len)) goto fail;
+        cfg->click_style = 0;
+        const cJSON *cs = cJSON_GetObjectItem(snd, "click_style");
+        if (cs) {
+            if (!cJSON_IsString(cs)) FAIL("sound: 'click_style' muss ein Text sein (soft, ibm, glass, pop, wood)");
+            int idx = config_click_style_index(cs->valuestring);
+            cfg->click_style = idx < 0 ? 0 : idx;          // fruehere oder unbekannte Klangart (z. B. "staged"): weicher Standard, die Konfiguration bleibt gueltig
+        }
         const cJSON *ck = cJSON_GetObjectItem(snd, "click");
         if (ck) {
             if (!cJSON_IsBool(ck)) FAIL("sound: 'click' muss true oder false sein");
@@ -322,6 +371,7 @@ ob_config_t *config_parse(const char *json, size_t len, char *err, size_t err_le
                 if (fmt < 0) FAIL("%s: unbekanntes 'format'", where);
             }
             ic->fmt = (fmt_t)fmt;
+            if (!read_color(vj, "color", &ic->color, where, err, err_len)) goto fail;
             const cJSON *mx = cJSON_GetObjectItem(vj, "max");
             if (mx) {
                 if (!cJSON_IsNumber(mx) || mx->valuedouble < 0) FAIL("%s: 'max' muss eine Zahl ab 0 sein", where);
@@ -357,6 +407,7 @@ ob_config_t *config_parse(const char *json, size_t len, char *err, size_t err_le
         int rows = GRID_ROWS;
         if (!read_int(pj, "rows", 1, MAX_ROWS, GRID_ROWS, &rows, where, err, err_len)) goto fail;
         pg->rows = (uint8_t)rows;
+        if (!read_color(pj, "color", &pg->color, where, err, err_len)) goto fail;
 
         const cJSON *tiles = cJSON_GetObjectItem(pj, "tiles");
         if (!cJSON_IsArray(tiles)) FAIL("%s: 'tiles' fehlt oder ist keine Liste", where);
@@ -443,6 +494,7 @@ ob_config_t *config_parse(const char *json, size_t len, char *err, size_t err_le
             int span = 120;                                // Verlauf: Zeitraum der Linie
             if (!read_int(tj, "span", 10, 86400, 120, &span, where, err, err_len)) goto fail;
             tc->span_s = (uint32_t)span;
+            if (!read_color(tj, "color", &tc->color, where, err, err_len)) goto fail;
 
             const cJSON *ac = cJSON_GetObjectItem(tj, "action");
             tc->action = NULL;
@@ -490,6 +542,14 @@ static void add_ltext(cJSON *o, const char *key, ltext_t t)
     }
 }
 
+static void add_color(cJSON *o, uint32_t c)
+{
+    if (!c) return;
+    char buf[8];
+    snprintf(buf, sizeof(buf), "#%06" PRIX32, c & 0xFFFFFF);
+    cJSON_AddStringToObject(o, "color", buf);
+}
+
 char *config_serialize(const ob_config_t *cfg)
 {
     cJSON *root = cJSON_CreateObject();
@@ -502,6 +562,7 @@ char *config_serialize(const ob_config_t *cfg)
     cJSON_AddNumberToObject(snd, "volume", cfg->sound_volume);
     cJSON_AddBoolToObject(snd, "click", cfg->click);
     cJSON_AddNumberToObject(snd, "click_volume", cfg->click_volume);
+    cJSON_AddStringToObject(snd, "click_style", config_click_style_name(cfg->click_style));
     cJSON *idle = cJSON_AddObjectToObject(root, "idle");
     cJSON_AddNumberToObject(idle, "timeout_s", cfg->idle_s);
     cJSON_AddNumberToObject(idle, "brightness", cfg->idle_brightness);
@@ -518,6 +579,7 @@ char *config_serialize(const ob_config_t *cfg)
         add_ltext(vj, "title", ic->title);
         cJSON_AddStringToObject(vj, "format", k_fmt_names[ic->fmt]);
         if (ic->max > 0) cJSON_AddNumberToObject(vj, "max", ic->max);
+        add_color(vj, ic->color);
         cJSON_AddItemToArray(ivals, vj);
     }
 
@@ -528,6 +590,7 @@ char *config_serialize(const ob_config_t *cfg)
         add_ltext(pj, "title", pg->title);
         if (pg->icon) cJSON_AddStringToObject(pj, "icon", pg->icon);
         cJSON_AddNumberToObject(pj, "rows", pg->rows ? pg->rows : GRID_ROWS);
+        add_color(pj, pg->color);
         cJSON *tiles = cJSON_AddArrayToObject(pj, "tiles");
         for (int t = 0; t < pg->n_tiles; t++) {
             const tile_cfg_t *tc = &pg->tiles[t];
@@ -546,6 +609,7 @@ char *config_serialize(const ob_config_t *cfg)
             if (tc->hold_ms) cJSON_AddNumberToObject(tj, "hold_ms", tc->hold_ms);
             if (tc->type == TILE_CHART) cJSON_AddNumberToObject(tj, "span", tc->span_s);
             if (tc->action && tc->action[0]) cJSON_AddStringToObject(tj, "action", tc->action);
+            add_color(tj, tc->color);
             cJSON_AddItemToArray(tiles, tj);
         }
         cJSON_AddItemToArray(pages, pj);

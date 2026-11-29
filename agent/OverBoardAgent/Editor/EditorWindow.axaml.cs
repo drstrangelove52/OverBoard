@@ -34,6 +34,8 @@ public partial class EditorWindow : Window
     private readonly TextBox[] _idleSrc = new TextBox[2];
     private readonly TextBox[] _idleDe = new TextBox[2];
     private readonly ComboBox[] _idleFmt = new ComboBox[2];
+    private readonly ColorPicker[] _idleColor = new ColorPicker[2];
+    private ColorPicker _tileColor = null!, _pageColor = null!;
     private readonly TextBlock[] _idleHead = new TextBlock[2];
     private TextBlock? _idleIntro;
 
@@ -41,6 +43,9 @@ public partial class EditorWindow : Window
     private Dictionary<string, string> _haStates = [];
     private readonly DispatcherTimer _valuesTimer = new() { Interval = TimeSpan.FromSeconds(30) };
     // Zustände vom PC (Lautstärke, Stumm …) kommen sofort als Ereignis; mehrere in kurzer Zeit gibt eine Neuzeichnung
+    private readonly DispatcherTimer _chartTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly Dictionary<TileModel, List<double>> _chartHistory = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<TileModel, int> _chartTicks = new(ReferenceEqualityComparer.Instance);
     private readonly DispatcherTimer _pcRedraw = new() { Interval = TimeSpan.FromMilliseconds(120) };
 
     private readonly AgentCore? _core;
@@ -56,6 +61,8 @@ public partial class EditorWindow : Window
     private bool _sending;
     private bool _sendAgain;
     private bool _dirty;
+    private int _knownVersion = -1;     // Stand des Displays, den der Editor kennt (AgentCore.ConfigVersion)
+    private bool _conflictOpen;        // Rückfrage wegen fremder Änderung ist gerade offen
     private readonly DispatcherTimer _sendTimer = new() { Interval = TimeSpan.FromMilliseconds(450) };
 
     // Ziehen
@@ -78,6 +85,10 @@ public partial class EditorWindow : Window
         IconBox.ItemsSource = MdiIcons.Names;
         PageIcon.ItemsSource = MdiIcons.Names;
         IconPreview.FontFamily = IconFont;
+        _tileColor = new ColorPicker(c => EditTile("color", t => t.Color = c));
+        TileColorHost.Children.Add(_tileColor);
+        _pageColor = new ColorPicker(c => EditPage("pcol", p => p.Color = c));
+        PageColorHost.Children.Add(_pageColor);
         BuildIdleValues();
         BuildNav();
         ActionsPage.Init(core);
@@ -98,6 +109,7 @@ public partial class EditorWindow : Window
         ShowPage(0);
         UpdateConnection();
         _core.Link.ConnectionChanged += OnConnectionChanged;
+        _core.ConfigReplaced += OnConfigReplaced;
 
         _sendTimer.Tick += async (_, _) =>
         {
@@ -106,6 +118,8 @@ public partial class EditorWindow : Window
         };
 
         _pcRedraw.Tick += (_, _) => { _pcRedraw.Stop(); Rebuild(); };
+        _chartTimer.Tick += (_, _) => TickCharts();
+        _chartTimer.Start();
         _core.Platform.StateChanged += OnPcStateChanged;
         _valuesTimer.Tick += async (_, _) => await RefreshValuesAsync();
         _valuesTimer.Start();
@@ -125,9 +139,11 @@ public partial class EditorWindow : Window
             _sendTimer.Stop();
             _valuesTimer.Stop();
             _pcRedraw.Stop();
+            _chartTimer.Stop();
             _core.Platform.StateChanged -= OnPcStateChanged;
             _core.Actions.Changed -= OnActionsChanged;
             _core.Link.ConnectionChanged -= OnConnectionChanged;
+            _core.ConfigReplaced -= OnConfigReplaced;
             ActionsPage.Detach();
             RadioPage.Detach();
         };
@@ -220,6 +236,8 @@ public partial class EditorWindow : Window
                            "The volume applies to the device. Use the test buttons to hear the result immediately (the device must be connected).");
         ClickBox.Content = T("Tastenklick beim Berühren", "Key click when touching");
         ClickVolumeLabel.Text = T("Lautstärke des Tastenklicks (%)", "Key click volume (%)");
+        ClickStyleLabel.Text = T("Klangart des Tastenklicks (Auswahl spielt sie ab)", "Key click sound (selecting plays it)");
+        FillCombo(ClickStyleBox, ClickStyleNames().ToList());
         SoundVolumeLabel.Text = T("Lautstärke der Hinweistöne (%, 0 = aus)", "Notification sound volume (%, 0 = off)");
         ClickTestButton.Content = T("Klick testen", "Test click");
         SoundTestButton.Content = T("Hinweiston testen", "Test notification");
@@ -268,6 +286,10 @@ public partial class EditorWindow : Window
         DeletePageButton.Content = T("Seite löschen", "Delete page");
         PageTitleDeLabel.Text = T("Titel der Seite", "Page title");
         PageIconLabel.Text = T("Symbol der Seite", "Page icon");
+        PageColorLabel.Text = T("Farbe der Seitentaste", "Page button color");
+        ColorLabel.Text = T("Farbe (Balken, Glühen, Symbol)", "Color (bar, glow, icon)");
+        _tileColor.SetLabels(T("Standard", "Default"));
+        _pageColor.SetLabels(T("Standard", "Default"));
         PageRowsLabel.Text = T("Reihen auf dieser Seite", "Rows on this page");
         AddLabel.Text = Strings.Get("ed.add");
         AddValueButton.Content = Strings.Get("ed.add.value");
@@ -317,21 +339,14 @@ public partial class EditorWindow : Window
             _idleHead[i].Text = T($"Wert {i + 1} unter der Uhr", $"Value {i + 1} below the clock");
             _idleSrc[i].Watermark = T("Quelle, z. B. sensor.xyz (leer = nicht anzeigen)", "Source, e.g. sensor.xyz (empty = hidden)");
             _idleDe[i].Watermark = T("Titel", "Title");
+            _idleColor[i].SetLabels(T("Standard", "Default"));
         }
         _idleIntro!.Text = T("Im Ruhemodus werden unter der Uhr bis zu zwei Werte angezeigt.", "In idle mode up to two values are shown below the clock.");
     }
 
     // Werte des PCs, die eine Anzeige-Kachel zeigen kann (Kennung ohne "pc:", Namen, passende Darstellung)
     private static readonly (string Id, string De, string En, string Format)[] PcSources =
-    [
-        ("volume", "Lautstärke", "Volume", "percent"),
-        ("mute", "Stumm", "Muted", "onoff"),
-        ("mic_mute", "Mikrofon stumm", "Microphone muted", "onoff"),
-        ("cpu", "CPU-Auslastung", "CPU load", "percent"),
-        ("ram", "Arbeitsspeicher", "Memory", "percent"),
-        ("net_down", "Netzwerk: Download", "Network: download", "mbit"),
-        ("net_up", "Netzwerk: Upload", "Network: upload", "mbit"),
-    ];
+        PcSourceCatalog.All.Select(p => (p.Id, p.De, p.En, p.Format)).ToArray();
 
     // Arten der Datenquelle: Tasten haben zusätzlich "Keine" (die Taste löst nur etwas aus und leuchtet nie)
     private string[] _srcKinds = ["pc", "ha"];
@@ -356,6 +371,9 @@ public partial class EditorWindow : Window
     {
         "pc:mute.toggle" => "pc:mute",
         "pc:mic.toggle" => "pc:mic_mute",
+        "pc:monitor.input.usbc2" or "pc:monitor.preset.usbc2-wide" => "pc:monitor_usbc2",
+        "pc:monitor.input.hdmi1" or "pc:monitor.preset.hdmi1-169" => "pc:monitor_hdmi1",
+        { } a when a.StartsWith("pc:radio.play.", StringComparison.Ordinal) => "pc:radio_" + a["pc:radio.play.".Length..],
         _ => null,
     };
 
@@ -384,16 +402,9 @@ public partial class EditorWindow : Window
         // Werte des PCs stehen immer zur Wahl, Home-Assistant-Entitäten zusätzlich, wenn Home Assistant eingerichtet ist
         var states = _core?.Platform.GetStates() ?? new Dictionary<string, string>();
         string S(string id) => states.TryGetValue(id, out var v) ? v : "";
-        var pc = new List<HaEntity>
-        {
-            new("pc:volume", T("PC: Lautstärke", "PC: volume"), S("volume"), "%", ""),
-            new("pc:mute", T("PC: Stumm", "PC: muted"), S("mute"), "", ""),
-            new("pc:mic_mute", T("PC: Mikrofon stumm", "PC: microphone muted"), S("mic_mute"), "", ""),
-            new("pc:cpu", T("PC: CPU-Auslastung", "PC: CPU load"), S("cpu"), "%", ""),
-            new("pc:ram", T("PC: Arbeitsspeicher", "PC: memory"), S("ram"), "%", ""),
-            new("pc:net_down", T("PC: Netzwerk Download", "PC: network download"), S("net_down"), "Mbit/s", ""),
-            new("pc:net_up", T("PC: Netzwerk Upload", "PC: network upload"), S("net_up"), "Mbit/s", ""),
-        };
+        var pc = PcSourceCatalog.All.Select(p => new HaEntity("pc:" + p.Id,
+            p.Id.StartsWith("monitor_", StringComparison.Ordinal) ? T(p.De, p.En) : T("PC: " + p.De, "PC: " + p.En), S(p.Id),
+            p.Format == "percent" ? "%" : p.Format == "mbit" ? "Mbit/s" : "", "")).ToList();
         return await new EntityPickerWindow(withPc ? pc : null).ShowDialog<HaEntity?>(this);
     }
 
@@ -426,6 +437,8 @@ public partial class EditorWindow : Window
             IdleValuesPanel.Children.Add(row);
             IdleValuesPanel.Children.Add(_idleDe[i]);
             IdleValuesPanel.Children.Add(_idleFmt[i]);
+            _idleColor[i] = new ColorPicker(_ => ApplyIdleValues());
+            IdleValuesPanel.Children.Add(_idleColor[i]);
             _idleSrc[i].TextChanged += (_, _) => ApplyIdleValues();
             _idleDe[i].TextChanged += (_, _) => ApplyIdleValues();
             _idleFmt[i].SelectionChanged += (_, _) => ApplyIdleValues();
@@ -456,6 +469,7 @@ public partial class EditorWindow : Window
                 Title = new LText(_idleDe[i].Text ?? "", _idleDe[i].Text ?? ""),
                 Format = fmt,
                 Max = old?.Max,
+                Color = _idleColor[i].Value,
             });
         }
         _cfg.Idle.Values = list;
@@ -569,6 +583,14 @@ public partial class EditorWindow : Window
         SoundVolumeBox.ValueChanged += (_, _) => EditCfg("soundvol", c => c.Sound.Volume = (int)(SoundVolumeBox.Value ?? c.Sound.Volume));
         // Testen: das Gerät spielt den Ton mit der gerade gesendeten Lautstärke (bei Live-Senden ist sie schon dort)
         ClickTestButton.Click += async (_, _) => await TestSoundAsync("click");
+        ClickStyleBox.SelectionChanged += async (_, _) =>
+        {
+            if (_suppress || ClickStyleBox.SelectedIndex < 0) return;
+            var style = SoundModel.ClickStyles[ClickStyleBox.SelectedIndex];
+            if (style == (_cfg.Sound.ClickStyle ?? "soft")) return;      // nur bei echter Änderung (nicht beim Füllen der Liste)
+            EditCfg("clickstyle", c => c.Sound.ClickStyle = style == "soft" ? null : style);
+            await TestSoundAsync("click_" + style);          // die gewählte Klangart sofort abspielen
+        };
         SoundTestButton.Click += async (_, _) => await TestSoundAsync("info");
         BrightnessBox.ValueChanged += (_, _) => EditCfg("bright", c => c.Brightness = (int)(BrightnessBox.Value ?? c.Brightness));
         HoldBox.ValueChanged += (_, _) => EditCfg("hold", c => c.HoldMs = (int)(HoldBox.Value ?? c.HoldMs));
@@ -682,7 +704,7 @@ public partial class EditorWindow : Window
             if (ActionBox.SelectedItem is not ActionChoice c) return;
             t.Action = c.Id;
             // Stumm-Tasten leuchten von selbst nach dem Zustand, den sie umschalten; bei anderen Aktionen fällt er wieder weg
-            if (t.IsButton && !_advTiles.Contains(t) && (string.IsNullOrWhiteSpace(t.Source) || t.Source is "pc:mute" or "pc:mic_mute"))
+            if (t.IsButton && !_advTiles.Contains(t) && (string.IsNullOrWhiteSpace(t.Source) || t.Source is "pc:mute" or "pc:mic_mute" or "pc:monitor_usbc2" or "pc:monitor_hdmi1" || t.Source.StartsWith("pc:radio_", StringComparison.Ordinal)))
                 t.Source = AutoSource(c.Id);
             // Lauter und Leiser: bei gedrückt gehaltener Taste weiter ändern
             if (c.Id is "pc:volume.up" or "pc:volume.down" && t.EffectiveTrigger is "none" or "tap")
@@ -803,6 +825,12 @@ public partial class EditorWindow : Window
     }
 
     /// <summary>Lässt das Gerät einen Ton spielen. Ist Live-Senden aus oder noch ein Wert unterwegs, wird er vorher gesendet.</summary>
+    private static IEnumerable<string> ClickStyleNames() =>
+    [
+        T("Weich (Standard)", "Soft (default)"), T("Alte IBM-Tastatur", "Old IBM keyboard"), T("Glas-Tipp", "Glass tap"),
+        T("Blase (Pop)", "Bubble (pop)"), T("Holz-Klack", "Wood clack"),
+    ];
+
     private async Task TestSoundAsync(string id)
     {
         if (!_core!.Link.IsConnected) { Status(T("Kein Gerät verbunden.", "No device connected."), error: true); return; }
@@ -853,7 +881,9 @@ public partial class EditorWindow : Window
         {
             try
             {
+                var version = _core.ConfigVersion;
                 SetConfig(ConfigModel.Parse(await _core.Link.GetConfigAsync()), resetHistory: true);
+                _knownVersion = version;
                 Status(T("Konfiguration vom Gerät geladen.", "Configuration loaded from the device."), ok: true);
                 return;
             }
@@ -873,11 +903,13 @@ public partial class EditorWindow : Window
         try
         {
             Status(T("Lade vom Gerät …", "Loading from device …"));
+            var version = _core.ConfigVersion;
             var loaded = ConfigModel.Parse(await _core.Link.GetConfigAsync());
             Touch(null);
             PushUndo();
             SetConfig(loaded, resetHistory: false);
             _dirty = false;
+            _knownVersion = version;
             Status(T("Konfiguration vom Gerät geladen.", "Configuration loaded from the device."), ok: true);
         }
         catch (Exception ex)
@@ -898,6 +930,36 @@ public partial class EditorWindow : Window
 
     // ---- Anzeige --------------------------------------------------------------------------------
 
+    /// <summary>
+    /// Verlaufs-Kacheln zeichnen echte Werte auf wie das Display: alle (Zeitraum / 60) Sekunden ein Punkt, höchstens 60.
+    /// Der Verlauf beginnt leer, sobald der Editor geöffnet wird (das Display beginnt nach einem Neustart auch leer).
+    /// </summary>
+    private void TickCharts()
+    {
+        var states = CurrentStates();
+        if (states == null) { if (_chartHistory.Count > 0) { _chartHistory.Clear(); _chartTicks.Clear(); } return; }
+        var redraw = false;
+        var alive = new HashSet<TileModel>(ReferenceEqualityComparer.Instance);
+        for (var p = 0; p < _cfg.Pages.Count; p++)
+            foreach (var t in _cfg.Pages[p].Tiles)
+            {
+                if (!t.IsChart || string.IsNullOrEmpty(t.Source)) continue;
+                alive.Add(t);
+                var every = Math.Max(1, (t.Span ?? 120) / 60);
+                _chartTicks[t] = _chartTicks.GetValueOrDefault(t) + 1;
+                if (_chartTicks[t] < every) continue;
+                _chartTicks[t] = 0;
+                if (!states.TryGetValue(t.Source, out var text) ||
+                    !double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var value)) continue;
+                if (!_chartHistory.TryGetValue(t, out var list)) _chartHistory[t] = list = [];
+                list.Add(value);
+                if (list.Count > 60) list.RemoveAt(0);
+                if (p == _page) redraw = true;
+            }
+        foreach (var gone in _chartHistory.Keys.Where(k => !alive.Contains(k)).ToList()) { _chartHistory.Remove(gone); _chartTicks.Remove(gone); }
+        if (redraw && !_pcRedraw.IsEnabled) _pcRedraw.Start();
+    }
+
     private void Rebuild()
     {
         if (_cfg.Pages.Count == 0) return;
@@ -905,6 +967,7 @@ public partial class EditorWindow : Window
         var options = new PreviewOptions { Page = _page, Selected = demo ? null : _sel, ShowGrid = !demo, Ghost = _ghost, GhostValid = _ghostValid, States = CurrentStates(), Calendar = _core?.CalendarLines.Count > 0 || Settings.CalendarUrl.Length > 0 ? _core?.CalendarLines : null,
             Radio = _core?.Radio.CurrentStation is { } rs ? (rs.Name, _core.Radio.Title, _core.Radio.Playing) : null };
         foreach (var t in _on) options.On.Add(t);
+        if (options.States != null) options.ChartHistory = _chartHistory.ToDictionary(kv => kv.Key, kv => (IReadOnlyList<double>)kv.Value.ToList(), ReferenceEqualityComparer.Instance as IEqualityComparer<TileModel>);
         Host.Content = DisplayRenderer.Build(_cfg, options);
     }
 
@@ -941,6 +1004,7 @@ public partial class EditorWindow : Window
             PageTitleDe.Text = p.Title.Get(_cfg.Language);
             PageIcon.Text = p.Icon ?? "";
             PageRows.Value = p.Rows;
+            _pageColor.Set(p.Color);
             DeletePageButton.IsEnabled = _cfg.Pages.Count > 1;
             AddPageButton.IsEnabled = _cfg.Pages.Count < ConfigValidator.MaxPages;
         }
@@ -960,6 +1024,7 @@ public partial class EditorWindow : Window
             AwayDelayBox.IsEnabled = _cfg.Power.PcAway;
             ClickBox.IsChecked = _cfg.Sound.Click;
             ClickVolumeBox.Value = _cfg.Sound.ClickVolume;
+            ClickStyleBox.SelectedIndex = Math.Max(0, Array.IndexOf(SoundModel.ClickStyles, _cfg.Sound.ClickStyle ?? "soft"));
             SoundVolumeBox.Value = _cfg.Sound.Volume;
             BrightnessBox.Value = _cfg.Brightness;
             HoldBox.Value = _cfg.HoldMs;
@@ -975,6 +1040,7 @@ public partial class EditorWindow : Window
                 _idleSrc[i].Text = v?.Source ?? "";
                 _idleDe[i].Text = v?.Title.Get(_cfg.Language) ?? "";
                 _idleFmt[i].SelectedIndex = v != null ? Array.IndexOf(FormatIds, v.Format) : 0;
+                _idleColor[i].Set(v?.Color);
             }
         }
         finally { _suppress = false; }
@@ -993,6 +1059,7 @@ public partial class EditorWindow : Window
             TypeBox.SelectedIndex = t.IsButton ? 1 : t.IsCalendar ? 2 : t.IsRadio ? 3 : t.IsChart ? 4 : 0;
             TitleDe.Text = t.Title.Get(_cfg.Language);
             IconBox.Text = t.Icon ?? "";
+            _tileColor.Set(t.Color);
             IconPreview.Text = t.Icon != null ? MdiIcons.Glyph(t.Icon) : "";
             var pcSource = IsPcSource(t.Source);
             var btnHa = t.IsButton && t.Action == null && ((!string.IsNullOrWhiteSpace(t.Source) && !pcSource) || _haModeTiles.Contains(t));
@@ -1046,6 +1113,7 @@ public partial class EditorWindow : Window
             var choices = new List<ActionChoice> { new("", T("(keine Aktion)", "(no action)")) };
             choices.AddRange(BuiltinActions.All.Select(b => new ActionChoice("pc:" + b.Id, T(b.De, b.En))));
             choices.AddRange(_core!.Actions.Items.Select(a => new ActionChoice("pc:" + a.Id, a.Name)));
+            choices.AddRange(_core.Radio.Stations.Select(st => new ActionChoice("pc:radio.play." + st.Id, T("Radio: ", "Radio: ") + st.Name)));   // Sendertasten
             if (t.Action != null && choices.All(c => c.Id != t.Action))
                 choices.Add(new ActionChoice(t.Action, t.Action + " (?)"));
             ActionBox.SelectedIndex = -1;
@@ -1569,14 +1637,21 @@ public partial class EditorWindow : Window
             else Status(T("Kein Gerät verbunden – wird nicht gesendet.", "No device connected – not sent."), error: true);
             return;
         }
+        if (_knownVersion >= 0 && _core.ConfigVersion != _knownVersion)
+        {
+            // Das Display hat inzwischen einen anderen Stand (Befehlszeile, Claude …): nicht einfach überschreiben
+            await ResolveConflictAsync();
+            return;
+        }
         _sending = true;
         try
         {
-            var (ok, error) = await _core.Link.SetConfigAsync(outgoing.ToJson());
+            var (ok, error) = await _core.SetConfigAsync(outgoing.ToJson(), this);
             Log.Info($"Editor: Senden {(ok ? "ok" : "Fehler " + error)}");
             if (ok)
             {
                 _dirty = false;
+                _knownVersion = _core.ConfigVersion;
                 Status(T("Auf dem Gerät angewendet und gespeichert.", "Applied and stored on the device."), ok: true);
             }
             else
@@ -1599,17 +1674,100 @@ public partial class EditorWindow : Window
         }
     }
 
+    /// <summary>Jemand anderes (Befehlszeile, Claude) hat die Konfiguration auf dem Display ersetzt.</summary>
+    private void OnConfigReplaced(object? origin)
+    {
+        if (ReferenceEquals(origin, this)) return;
+        Dispatcher.UIThread.Post(async () =>
+        {
+            if (!_dirty && !_sending)
+            {
+                // nichts Eigenes offen: den neuen Stand einfach übernehmen
+                await LoadFromDeviceAsync();
+                Status(T("Das Display wurde von außen geändert – der neue Stand ist geladen.", "The display was changed elsewhere – the new state has been loaded."), ok: true);
+            }
+            else
+            {
+                await ResolveConflictAsync();
+            }
+        });
+    }
+
+    /// <summary>Eigene, noch nicht gesendete Änderungen treffen auf einen neueren Stand des Displays: nachfragen statt überschreiben.</summary>
+    private async Task ResolveConflictAsync()
+    {
+        if (_conflictOpen) return;
+        _conflictOpen = true;
+        try
+        {
+            var load = await ChoiceAsync(
+                T("Das Display hat inzwischen einen anderen Stand (zum Beispiel über die Befehlszeile geändert). Deine Änderungen hier sind noch nicht gesendet.\n\nWas soll passieren?",
+                  "The display has changed in the meantime (for example via the command line). Your changes here have not been sent yet.\n\nWhat should happen?"),
+                T("Vom Gerät laden (meine Änderungen verwerfen)", "Load from device (discard my changes)"),
+                T("Meinen Stand senden (Display überschreiben)", "Send my version (overwrite display)"));
+            if (load)
+            {
+                await LoadFromDeviceAsync();
+            }
+            else
+            {
+                _knownVersion = _core!.ConfigVersion;      // bewusst überschreiben
+                await SendAsync(auto: false);
+            }
+        }
+        finally
+        {
+            _conflictOpen = false;
+        }
+    }
+
+    /// <summary>Frage mit zwei beschrifteten Antworten. True = erste Antwort.</summary>
+    private async Task<bool> ChoiceAsync(string text, string first, string second)
+    {
+        var dialog = new Window
+        {
+            Title = Title,
+            Width = 520,
+            SizeToContent = SizeToContent.Height,
+            CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+        };
+        var a = new Button { Content = first, MinWidth = 90, Classes = { "accent" } };
+        var b = new Button { Content = second, MinWidth = 90 };
+        dialog.Content = new StackPanel
+        {
+            Margin = new Thickness(24),
+            Spacing = 20,
+            Children =
+            {
+                new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap },
+                new StackPanel
+                {
+                    Orientation = Avalonia.Layout.Orientation.Horizontal,
+                    HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right,
+                    Spacing = 10,
+                    Children = { a, b },
+                },
+            },
+        };
+        a.Click += (_, _) => dialog.Close(true);
+        b.Click += (_, _) => dialog.Close(false);
+        return await dialog.ShowDialog<bool>(this);
+    }
+
     private async Task ResetAsync()
     {
         if (!_core!.Link.IsConnected) { Status(T("Kein Gerät verbunden.", "No device connected."), error: true); return; }
         if (!await ConfirmAsync(Strings.Get("cfg.reset.confirm"))) return;
         try
         {
-            var (ok, error) = await _core.Link.ResetConfigAsync();
+            var (ok, error) = await _core.ResetConfigAsync(this);
             if (!ok) { Status(Strings.Format("cfg.error", error ?? "?"), error: true); return; }
+            var version = _core.ConfigVersion;
             Touch(null);
             SetConfig(ConfigModel.Parse(await _core.Link.GetConfigAsync()), resetHistory: false);
             _dirty = false;
+            _knownVersion = version;
             Status(Strings.Get("cfg.reset.done"), ok: true);
         }
         catch (Exception ex)

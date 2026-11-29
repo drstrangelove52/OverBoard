@@ -15,8 +15,11 @@ public sealed class AgentCore : IDisposable
         Link = link;
         Actions = actions;
         Platform.StateChanged += (id, value) => Link.SendState(id, value);
-        Radio = new RadioService { Send = line => Link.Send(line) };
+        Radio = new RadioService { Send = line => Link.Send(line), ExpectImageAck = () => Link.ExpectImageAck(), WaitImageAck = ms => Link.WaitImageAckAsync(ms), HoldStates = hold => Link.HoldStates(hold) };
+        Radio.Changed += () => PublishRadioStates(false);
         Platform.AwayChanged += away => Link.Send(Protocol.Pc(away));   // das Gerät schaltet danach sein Display (Einstellung "Energiesparen")
+        MonitorState = new MonitorWatcher(Platform.Monitor, () => Platform.IsAway, () => Link.IsConnected, (id, value) => Link.SendState(id, value));
+        MonitorState.Start();
         Link.ActionReceived += id => Task.Run(() => Run(id));   // nicht auf dem Lesethread: er muss weiter Nachrichten annehmen
         Link.ConnectionChanged += (connected, _) =>
         {
@@ -24,6 +27,8 @@ public sealed class AgentCore : IDisposable
             RefreshCalendarSoon();
             Radio.OnDeviceConnected();
             foreach (var (id, value) in Platform.GetStates()) Link.SendState(id, value);   // nach hello einmal alles
+            MonitorState.Resend();
+            PublishRadioStates(true);
             Link.Send(Protocol.Pc(Platform.IsAway));
             Task.Run(async () => await PushCredentialsAsync());                      // Home-Assistant-Zugang ans Gerät
         };
@@ -86,6 +91,67 @@ public sealed class AgentCore : IDisposable
 
     /// <summary>Radio-Player: Senderliste, Wiedergabe, Titel.</summary>
     public RadioService Radio { get; }
+
+    /// <summary>Meldet die aktive Monitor-Quelle ans Gerät (Tasten leuchten).</summary>
+    public MonitorWatcher MonitorState { get; }
+
+    // ---- Sendertasten: je Sender ein Zustand radio_<Kennung> (on = dieser Sender läuft), damit die Taste leuchtet ----
+
+    private readonly Dictionary<string, string> _radioStates = [];
+
+    private void PublishRadioStates(bool all)
+    {
+        var current = Radio.CurrentStation;
+        var playing = Radio.Playing;
+        foreach (var st in Radio.Stations)
+        {
+            var id = "radio_" + st.Id;
+            var state = playing && current != null && current.Id == st.Id ? "on" : "off";
+            lock (_radioStates)
+            {
+                if (!all && _radioStates.TryGetValue(id, out var old) && old == state) continue;
+                _radioStates[id] = state;
+            }
+            Link.SendState(id, state);
+        }
+    }
+
+    // ---- Konfiguration: alle Sendungen (Editor, Befehlszeile) laufen hier durch, damit ein offener Editor merkt,
+    // wenn das Display einen neueren Stand hat als er selbst (sonst überschreibt er ihn beim nächsten Edit). ----
+
+    private int _configVersion;
+
+    /// <summary>Zählt jede erfolgreich gesendete oder zurückgesetzte Konfiguration.</summary>
+    public int ConfigVersion => Volatile.Read(ref _configVersion);
+
+    /// <summary>Die Konfiguration auf dem Display wurde ersetzt. Argument: wer gesendet hat (z. B. das Editor-Fenster, null = Befehlszeile).</summary>
+    public event Action<object?>? ConfigReplaced;
+
+    public async Task<(bool Ok, string? Error)> SetConfigAsync(string json, object? origin, CancellationToken ct = default)
+    {
+        var result = await Link.SetConfigAsync(json, ct).ConfigureAwait(false);
+        if (result.Ok) Replaced(origin);
+        return result;
+    }
+
+    public async Task<(bool Ok, string? Error)> ResetConfigAsync(object? origin, CancellationToken ct = default)
+    {
+        var result = await Link.ResetConfigAsync(ct).ConfigureAwait(false);
+        if (result.Ok) Replaced(origin);
+        return result;
+    }
+
+    private void Replaced(object? origin)
+    {
+        Interlocked.Increment(ref _configVersion);
+        var handlers = ConfigReplaced;
+        if (handlers == null) return;
+        foreach (var h in handlers.GetInvocationList().Cast<Action<object?>>())
+        {
+            try { h(origin); }
+            catch (Exception ex) { Log.Warn($"Konfigurationsmeldung: {ex.Message}"); }
+        }
+    }
 
     public IPlatform Platform { get; }
     public DeviceLink Link { get; }
@@ -162,10 +228,22 @@ public sealed class AgentCore : IDisposable
                 case "radio.prev": Radio.Previous(); return true;
             }
 
+            if (id.StartsWith("radio.play.", StringComparison.Ordinal))      // Sendertaste: Kennung des Senders aus der Senderliste
+                return Radio.PlayById(id["radio.play.".Length..]);
+
             if (BuiltinActions.Find(id) is { } builtin)
             {
                 if (builtin.Keys != null) return Platform.SendKeys(builtin.Keys);
                 if (builtin.System != null) return Platform.SystemCommand(builtin.System);
+                if (builtin.Vcp is { } steps)
+                {
+                    foreach (var step in steps)
+                    {
+                        if (!Platform.Monitor.SetVcp(step.Code, step.Value)) return false;   // bei einem Fehler nicht weitermachen
+                        MonitorState.Applied(step.Code, step.Value);
+                    }
+                    return true;
+                }
             }
 
             var action = Actions.Find(id);
@@ -199,6 +277,7 @@ public sealed class AgentCore : IDisposable
     public void Dispose()
     {
         _cts.Cancel();
+        MonitorState.Dispose();
         Radio.Dispose();
         Link.Dispose();
         Platform.Dispose();

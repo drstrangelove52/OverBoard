@@ -7,6 +7,8 @@ int ui_entity_count(void);
 const char *ui_entity_id(int index);
 
 void ui_init(void);
+// Hintergrundbeleuchtung nach einem Firmware-Update (aus waehrend des Schreibens) wieder auf den passenden Wert setzen.
+void ui_restore_backlight(void);
 // Oberflaeche nach einer Konfigurationsaenderung neu aufbauen (Zustaende gehen bis zur naechsten Meldung verloren).
 void ui_reload(void);
 
@@ -23,7 +25,9 @@ void ui_set_calendar(const cal_event_t *ev, int n);
 
 // Radio-Kachel: Sender, laufender Titel, ob der Player spielt; Senderlogo als RGB565-Bild in Stuecken (128 x 128).
 void ui_set_radio(const char *station, const char *title, bool on);
-void ui_radio_image(int w, int h, int off, const uint8_t *data, int len);
+// Rueckgabe: 0 = Stueck angenommen (Bild noch unvollstaendig), 1 = Bild fertig uebernommen, sonst verworfen:
+// -1 ungueltige Angaben, -2 kein Speicher, -3 Stueck verloren, -4 LVGL-Sperre nicht erhalten
+int ui_radio_image(int w, int h, int off, const uint8_t *data, int len);
 // Verbindungsstatus als Symbole oben rechts.
 void ui_set_status(bool wifi, bool ha);
 void ui_set_mqtt(bool connected);

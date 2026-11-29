@@ -43,6 +43,13 @@ public partial class RadioView : UserControl
         UpButton.Click += (_, _) => MoveSelected(-1);
         DownButton.Click += (_, _) => MoveSelected(+1);
         DeleteButton.Click += (_, _) => DeleteSelected();
+        CoversBox.IsCheckedChanged += (_, _) =>
+        {
+            var on = CoversBox.IsChecked == true;
+            if (Settings.RadioCovers == on) return;
+            Settings.RadioCovers = on;
+            Settings.Save();
+        };
         _core.Radio.Changed += OnChanged;
     }
 
@@ -64,6 +71,11 @@ public partial class RadioView : UserControl
         DownButton.Content = Strings.Get("radio.down");
         DeleteButton.Content = Strings.Get("win.delete");
         EmptyText.Text = Strings.Get("radio.empty");
+        var en = Strings.Language == "en";
+        CoversBox.Content = en ? "Show album cover for the current song" : "Albumcover zum laufenden Lied anzeigen";
+        CoversHint.Text = en ? "Looks the cover up on Deezer and Apple (iTunes). Only artist and title of the song are sent. Without a cover the station logo stays."
+                             : "Sucht das Cover bei Deezer und Apple (iTunes). Gesendet werden nur Interpret und Titel des Lieds. Ohne Cover bleibt das Senderlogo.";
+        CoversBox.IsChecked = Settings.RadioCovers;
         UpdateNow();
         UpdateButtons();
     }

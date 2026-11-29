@@ -90,6 +90,8 @@
                                                     <AutoCompleteBox x:Name="PageIcon" FilterMode="Contains" MinimumPrefixLength="1" MaxDropDownHeight="260" />
                                                     <Button x:Name="PageIconPick" Grid.Column="1" Content="…" />
                                                 </Grid>
+                                                <TextBlock x:Name="PageColorLabel" FontSize="12" Opacity="0.7" />
+                                                <StackPanel x:Name="PageColorHost" />
                                                 <TextBlock x:Name="PageRowsLabel" FontSize="12" Opacity="0.7" />
                                                 <NumericUpDown x:Name="PageRows" Minimum="1" Maximum="6" FormatString="0" Increment="1" />
                                                 <Button x:Name="DeletePageButton" HorizontalAlignment="Stretch" Margin="0,8,0,0" />
@@ -150,6 +152,9 @@
                                         <TextBlock x:Name="IconPreview" Grid.Column="1" FontSize="30" VerticalAlignment="Center" />
                                         <Button x:Name="IconPickButton" Grid.Column="2" Content="…" />
                                     </Grid>
+
+                                    <TextBlock x:Name="ColorLabel" FontSize="12" Opacity="0.7" Margin="0,6,0,0" />
+                                    <StackPanel x:Name="TileColorHost" />
 
                                     <!-- Inhalt: hängt von der Art ab -->
                                     <Border Height="1" Background="#30808080" Margin="0,10,0,4" />
@@ -287,6 +292,8 @@
                                                                 <NumericUpDown x:Name="ClickVolumeBox" Minimum="0" Maximum="100" Increment="5" FormatString="0" Width="260" />
                                                                 <Button x:Name="ClickTestButton" />
                                                             </StackPanel>
+                                                            <TextBlock x:Name="ClickStyleLabel" FontSize="12" Opacity="0.7" Margin="0,6,0,0" />
+                                                            <ComboBox x:Name="ClickStyleBox" Width="260" />
                                                             <TextBlock x:Name="SoundVolumeLabel" FontSize="12" Opacity="0.7" Margin="0,6,0,0" />
                                                             <StackPanel Orientation="Horizontal" Spacing="8">
                                                                 <NumericUpDown x:Name="SoundVolumeBox" Minimum="0" Maximum="100" Increment="5" FormatString="0" Width="260" />

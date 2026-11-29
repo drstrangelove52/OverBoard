@@ -7,7 +7,11 @@ using NAudio.Wave;
 namespace OverBoardAgent.Core;
 
 /// <summary>Ein Radiosender: Name, Adresse des Streams und (optional) Adresse des Senderlogos.</summary>
-public sealed record Station(string Name, string Url, string? Logo);
+public sealed record Station(string Name, string Url, string? Logo)
+{
+    /// <summary>Kurze, stabile Kennung (8 Zeichen) aus der Adresse des Streams: gilt für Sendertasten, auch wenn die Liste umsortiert wird.</summary>
+    public string Id => System.Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(Encoding.UTF8.GetBytes(Url.Trim().ToLowerInvariant())))[..8].ToLowerInvariant();
+}
 
 /// <summary>
 /// Radio-Player des Programms: spielt Streams (MP3, AAC) über die Lautsprecher des PCs ab, liest den laufenden Titel aus dem Stream
@@ -22,9 +26,19 @@ public sealed class RadioService : IDisposable
     private CancellationTokenSource? _cts;
     private readonly SemaphoreSlim _sendGate = new(1, 1);
     private string? _logoSentFor;
+    private string? _coverUrl;                     // Cover des laufenden Lieds (sonst gilt das Senderlogo)
+    private CancellationTokenSource? _coverCts;
+    private readonly HashSet<string> _logoSearched = [];       // Sender, fuer die die automatische Logo-Suche schon lief (je Programmstart einmal)
 
     /// <summary>Sendet eine Zeile ans Gerät (vom AgentCore gesetzt).</summary>
     public Action<string>? Send { get; set; }
+
+    /// <summary>Bildübertragung bestätigen lassen (vom AgentCore gesetzt). Ohne Bestätigung (ältere Firmware) gilt das Bild als angekommen.</summary>
+    public Action? ExpectImageAck { get; set; }
+    public Func<int, Task<bool?>>? WaitImageAck { get; set; }
+
+    /// <summary>Zustandsmeldungen ans Gerät anhalten (true) und wieder freigeben (false), solange ein Bild übertragen wird.</summary>
+    public Action<bool>? HoldStates { get; set; }
 
     /// <summary>Hintergrundfarbe der Kachel für das Logo (Dunkel/Hell), damit transparente Logos passen.</summary>
     public string Theme { get; set; } = "dark";
@@ -187,6 +201,7 @@ public sealed class RadioService : IDisposable
         _cts = cts;
         Error = null;
         Title = "";
+        ResetCover();
         Playing = true;                 // gleich als "läuft" melden: das Verbinden kann einige Sekunden dauern
         Changed?.Invoke();
         PushToDevice();
@@ -198,6 +213,7 @@ public sealed class RadioService : IDisposable
         StopInternal();
         Playing = false;
         Title = "";
+        ResetCover();
         Changed?.Invoke();
         PushToDevice();
     }
@@ -207,6 +223,17 @@ public sealed class RadioService : IDisposable
         var cts = _cts;
         _cts = null;
         try { cts?.Cancel(); } catch { /* egal */ }
+    }
+
+    /// <summary>Spielt den Sender mit dieser Kennung (siehe <see cref="Station.Id"/>). Läuft er schon, passiert nichts. False, wenn es ihn nicht gibt.</summary>
+    public bool PlayById(string id)
+    {
+        int index;
+        lock (_gate) index = _stations.FindIndex(s => s.Id == id);
+        if (index < 0) return false;
+        if (Playing && index == CurrentIndex) return true;
+        Play(index);
+        return true;
     }
 
     public void Toggle()
@@ -314,6 +341,7 @@ public sealed class RadioService : IDisposable
                     Title = title;
                     Log.Info($"Radio: Titel '{title}'");
                     Changed?.Invoke();
+                    StartCoverLookup(title);
                     PushToDevice();
                 }
             }
@@ -323,6 +351,40 @@ public sealed class RadioService : IDisposable
         {
             Log.Warn($"Radio-Titel: {ex.Message}");
         }
+    }
+
+    // ---- Cover zum laufenden Lied -------------------------------------------------------------
+
+    private void ResetCover()
+    {
+        try { _coverCts?.Cancel(); } catch { /* egal */ }
+        _coverCts = null;
+        _coverUrl = null;
+    }
+
+    /// <summary>Sucht im Hintergrund das Cover zum Titel; solange keins da ist (oder keins existiert), bleibt das Senderlogo.</summary>
+    private void StartCoverLookup(string title)
+    {
+        try { _coverCts?.Cancel(); } catch { /* egal */ }
+        var cts = _coverCts = new CancellationTokenSource();
+        var split = Settings.RadioCovers && title.Length > 0 ? RadioCover.Split(title) : null;
+        if (split == null)
+        {
+            if (_coverUrl != null) { _coverUrl = null; PushToDevice(); }     // kein Lied (Werbung, Moderation): wieder das Senderlogo
+            return;
+        }
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var url = await RadioCover.FindAsync(split.Value.Artist, split.Value.Title, cts.Token).ConfigureAwait(false);
+                if (cts.IsCancellationRequested || url == _coverUrl) return;
+                _coverUrl = url;
+                PushToDevice();
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { Log.Info($"Cover: {ex.Message}"); }
+        });
     }
 
     private static string DecodeMeta(byte[] bytes)
@@ -338,6 +400,9 @@ public sealed class RadioService : IDisposable
     {
         _logoSentFor = null;
         PushToDevice();
+        // Sender ohne Logo: eins suchen (nacheinander im Hintergrund, je Sender einmal pro Programmstart)
+        var missing = Stations.Where(s => s.Logo == null && _logoSearched.Add(s.Id)).ToList();
+        if (missing.Count > 0) _ = Task.Run(async () => { foreach (var s in missing) await DiscoverLogoAsync(s).ConfigureAwait(false); });
     }
 
     /// <summary>Meldet Sender, Titel und Zustand (und bei Bedarf das Logo) ans Gerät.</summary>
@@ -352,33 +417,82 @@ public sealed class RadioService : IDisposable
             try { await PushLogoAsync(st).ConfigureAwait(false); }
             catch (Exception ex) { Log.Warn($"Radio-Logo: {ex.Message}"); }
         });
+        if (st is { Logo: null } && _logoSearched.Add(st.Id)) _ = Task.Run(() => DiscoverLogoAsync(st));
+    }
+
+    /// <summary>Hat ein Sender kein Logo, wird eins gesucht und, wenn gefunden, in der Senderliste eingetragen (im Programm änderbar).</summary>
+    private async Task DiscoverLogoAsync(Station st)
+    {
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            var url = await RadioLogoFinder.FindAsync(st, Theme, cts.Token).ConfigureAwait(false);
+            if (url == null) { Log.Info($"Kein Logo gefunden für '{st.Name}'"); return; }
+            lock (_gate)
+            {
+                var index = _stations.FindIndex(x => x.Id == st.Id);
+                if (index < 0) return;
+                _stations[index] = _stations[index] with { Logo = url };
+            }
+            Log.Info($"Logo für '{st.Name}' gefunden: {url}");
+            Save();
+            Changed?.Invoke();
+            if (CurrentStation?.Id == st.Id) PushToDevice();
+        }
+        catch (Exception ex)
+        {
+            Log.Info($"Logo-Suche '{st.Name}': {ex.Message}");
+        }
     }
 
     private async Task PushLogoAsync(Station? st)
     {
-        var key = st == null ? "" : st.Name + "|" + st.Logo + "|" + Theme;
+        var imageUrl = _coverUrl ?? st?.Logo;                         // Cover des Lieds vor dem Senderlogo
+        var key = st == null ? "" : st.Name + "|" + imageUrl + "|" + Theme;
         await _sendGate.WaitAsync().ConfigureAwait(false);
         try
         {
             if (_logoSentFor == key) return;
             var send = Send;
             if (send == null) return;
-            var pixels = st?.Logo != null ? await RadioLogo.LoadAsync(st.Logo, Theme).ConfigureAwait(false) : null;
+            var pixels = imageUrl != null ? await RadioLogo.LoadAsync(imageUrl, Theme).ConfigureAwait(false) : null;
+            // eingetragenes Logo lässt sich nicht laden (Adresse tot): ein neues suchen
+            if (pixels == null && st != null && imageUrl == st.Logo && _logoSearched.Add(st.Id)) _ = Task.Run(() => DiscoverLogoAsync(st));
             if (pixels == null)
             {
                 send(Protocol.RadioImageClear());
             }
             else
             {
-                // In Stücken, mit kleinen Pausen: das Gerät nimmt nur wenige Zeilen gleichzeitig an
-                var parts = 0;
-                foreach (var line in Protocol.RadioImage(pixels, RadioLogo.Size))
+                // In Stücken, mit kleinen Pausen: das Gerät nimmt nur wenige Zeilen gleichzeitig an. Verwirft es das Bild (ein Stück verloren),
+                // meldet es das, und das Bild wird bis zu dreimal gesendet. Sonst bliebe das alte Logo stehen.
+                HoldStates?.Invoke(true);
+                try
                 {
-                    send(line);
-                    parts++;
-                    await Task.Delay(15).ConfigureAwait(false);
+                    for (var attempt = 1; attempt <= 3; attempt++)
+                    {
+                        ExpectImageAck?.Invoke();
+                        var parts = 0;
+                        foreach (var line in Protocol.RadioImage(pixels, RadioLogo.Size))
+                        {
+                            send(line);
+                            parts++;
+                            await Task.Delay(25).ConfigureAwait(false);
+                        }
+                        var ack = WaitImageAck != null ? await WaitImageAck(2500).ConfigureAwait(false) : null;
+                        if (ack == false)
+                        {
+                            Log.Warn($"Radio-Logo vom Gerät verworfen (Versuch {attempt} von 3)");
+                            continue;
+                        }
+                        Log.Info($"Radio-Logo gesendet ({parts} Teile{(ack == true ? ", bestätigt" : "")})");
+                        break;
+                    }
                 }
-                Log.Info($"Radio-Logo gesendet ({parts} Teile)");
+                finally
+                {
+                    HoldStates?.Invoke(false);
+                }
             }
             _logoSentFor = key;
         }

@@ -27,6 +27,7 @@ typedef struct {
     uint16_t hold_ms;        // Haltedauer bei TRIG_HOLD in ms, 0 = globaler Wert
     const char *action;      // Aktion: NULL = HA-Entitaet umschalten, "pc:<id>" = Aktion auf dem PC (z. B. "pc:volume.up")
     uint32_t span_s;         // nur Verlauf: Zeitraum der Linie in Sekunden (die Linie hat 60 Punkte)
+    uint32_t color;          // Farbe 0xRRGGBB fuer Balken, Gluehen und Symbol, 0 = Akzentfarbe des Designs
 } tile_cfg_t;
 
 typedef struct {
@@ -35,6 +36,7 @@ typedef struct {
     const tile_cfg_t *tiles;
     int n_tiles;
     uint8_t rows;            // Reihen im Raster (1..6), 0 = Standard (4)
+    uint32_t color;          // Farbe der Seitentaste 0xRRGGBB, 0 = Akzentfarbe des Designs
 } page_cfg_t;
 
 typedef struct {
@@ -53,6 +55,7 @@ typedef struct {
     int sound_volume;        // Lautstaerke der Hinweistoene, Prozent (0 = aus)
     bool click;              // Tastenklick beim Beruehren von Tasten
     int click_volume;        // Lautstaerke des Tastenklicks, Prozent
+    int click_style;         // Klangart des Tastenklicks: 0 soft, 1 ibm, 2 glass, 3 pop, 4 wood
     const page_cfg_t *pages;
     int n_pages;
     void *arena;             // nur bei dynamischen Konfigurationen: gesammelter Speicher, gehoert config_free()
@@ -80,6 +83,11 @@ void config_free(ob_config_t *cfg);
 // Macht cfg zur aktiven Konfiguration (NULL = Standard). Gibt die bisher aktive dynamische Konfiguration zurueck;
 // sie wird erst freigegeben, wenn die Oberflaeche neu aufgebaut ist.
 ob_config_t *config_activate(ob_config_t *cfg);
+
+// Klangarten des Tastenklicks (Namen wie in der Konfiguration). Index oder -1, wenn unbekannt.
+#define CLICK_STYLES 5
+int config_click_style_index(const char *name);
+const char *config_click_style_name(int index);
 
 // CRC32 (IEEE, wie zlib) fuer die Pruefung uebertragener und gespeicherter Konfigurationen.
 uint32_t config_crc32(const uint8_t *data, size_t len);
