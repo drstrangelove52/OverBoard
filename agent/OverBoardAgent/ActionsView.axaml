@@ -26,6 +26,7 @@
             <StackPanel Grid.Column="1" Spacing="8" Width="150">
                 <Button x:Name="NewButton" HorizontalAlignment="Stretch" Classes="accent" />
                 <Button x:Name="EditButton" HorizontalAlignment="Stretch" />
+                <Button x:Name="DuplicateButton" HorizontalAlignment="Stretch" />
                 <Button x:Name="TestButton" HorizontalAlignment="Stretch" />
                 <Button x:Name="DeleteButton" HorizontalAlignment="Stretch" />
             </StackPanel>

@@ -189,6 +189,47 @@ public sealed class AgentCore : IDisposable
         return (ok, error, false);
     }
 
+    // ---- Makros: Schritte nacheinander, ein Makro darf andere Makros aufrufen (höchstens 3 Ebenen, nie sich selbst) ----
+
+    private async Task RunMacroAsync(UserAction macro, int depth)
+    {
+        Log.Info($"Makro '{macro.Name}': {macro.Steps.Count} Schritte");
+        foreach (var step in macro.Steps.ToList())
+        {
+            try
+            {
+                switch (step.Type)
+                {
+                    case "wait":
+                        await Task.Delay(Math.Clamp(step.Ms, 0, 60_000)).ConfigureAwait(false);
+                        break;
+                    case "ha":
+                        var error = await HaClient.CallServiceAsync(Settings.HaUrl, Settings.HaToken, step.Entity, step.Service, step.Brightness).ConfigureAwait(false);
+                        if (error != null) Log.Warn($"Makro '{macro.Name}': {step.Entity} {step.Service}: {error}");
+                        break;
+                    default:
+                        if (step.Action == macro.Id) { Log.Warn($"Makro '{macro.Name}' ruft sich selbst auf: übersprungen"); break; }
+                        if (Actions.Find(step.Action) is { Kind: ActionKind.Macro } inner)
+                        {
+                            if (depth >= 2) { Log.Warn($"Makro '{macro.Name}': zu tief verschachtelt, '{inner.Name}' übersprungen"); break; }
+                            await RunMacroAsync(inner, depth + 1).ConfigureAwait(false);
+                        }
+                        else if (!Run(step.Action))
+                        {
+                            Log.Warn($"Makro '{macro.Name}': Aktion '{step.Action}' fehlgeschlagen");
+                        }
+                        // Monitor-Umschaltungen und Programmstarts brauchen einen Moment, bevor der nächste Schritt sinnvoll ist
+                        await Task.Delay(150).ConfigureAwait(false);
+                        break;
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Warn($"Makro '{macro.Name}': {ex.Message}");
+            }
+        }
+    }
+
     private readonly object _volumeGate = new();
     private string _lastVolumeId = "";
     private long _lastVolumeAt;
@@ -263,6 +304,9 @@ public sealed class AgentCore : IDisposable
                         Log.Warn($"Tasten '{action.Keys}' konnten nicht gesendet werden");
                         return false;
                     }
+                    return true;
+                case ActionKind.Macro:
+                    _ = Task.Run(() => RunMacroAsync(action, 0));      // läuft im Hintergrund, die Taste wartet nicht
                     return true;
             }
             return false;

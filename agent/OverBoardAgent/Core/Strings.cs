@@ -263,6 +263,8 @@ public static class Strings
         ["win.new"] = ("Neu …", "New …"),
         ["win.edit"] = ("Bearbeiten …", "Edit …"),
         ["win.delete"] = ("Löschen", "Delete"),
+        ["win.duplicate"] = ("Duplizieren", "Duplicate"),
+        ["win.copy.suffix"] = (" (Kopie)", " (copy)"),
         ["win.test"] = ("Testen", "Test"),
         ["act.inuse"] = ("Die Aktion „{0}“ wird noch verwendet und kann nicht gelöscht werden:\n{1}\n\nZuerst bei diesen Kacheln eine andere Aktion wählen oder die Kacheln löschen.",
                          "The action “{0}” is still in use and cannot be deleted:\n{1}\n\nFirst choose a different action for these tiles or delete the tiles."),

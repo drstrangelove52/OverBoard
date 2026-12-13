@@ -1,7 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="OverBoardAgent.ActionEditWindow"
-        Width="560" SizeToContent="Height" CanResize="False"
+        Width="660" SizeToContent="Height" CanResize="False"
         WindowStartupLocation="CenterOwner"
         Icon="/Assets/tray.png">
     <StackPanel Margin="24" Spacing="14">
@@ -36,6 +36,7 @@
             <TextBox x:Name="KeysBox" />
             <TextBlock x:Name="KeysHint" FontSize="12" Opacity="0.65" TextWrapping="Wrap" />
         </StackPanel>
+        <StackPanel x:Name="MacroPanel" Spacing="8" />
         <TextBlock x:Name="ErrorText" Foreground="#E5484D" TextWrapping="Wrap" IsVisible="False" />
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10">
             <Button x:Name="CancelButton" />
