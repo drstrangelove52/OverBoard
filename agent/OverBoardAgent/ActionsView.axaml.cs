@@ -71,15 +71,25 @@ public partial class ActionsView : UserControl
         _rows.Clear();
         foreach (var a in _core.Actions.Items)
         {
-            var summary = a.Kind == ActionKind.Open
-                ? (string.IsNullOrEmpty(a.Arguments) ? a.Target : $"{a.Target} {a.Arguments}")
-                : a.Keys;
+            var summary = a.Kind switch
+            {
+                ActionKind.Open => string.IsNullOrEmpty(a.Arguments) ? a.Target : $"{a.Target} {a.Arguments}",
+                ActionKind.Macro => (Strings.Language == "en" ? "Macro: " : "Makro: ") + string.Join(" → ", a.Steps.Select(StepText)),
+                _ => a.Keys,
+            };
             _rows.Add(new ActionRow(a.Id, a.Name, summary, "pc:" + a.Id));
         }
         EmptyText.IsVisible = _rows.Count == 0;
         ActionList.SelectedItem = _rows.FirstOrDefault(r => r.Id == selected);
         UpdateButtons();
     }
+
+    private static string StepText(MacroStep st) => st.Type switch
+    {
+        "ha" => $"{st.Entity} {st.Service}" + (st.Brightness is { } b ? $" {b} %" : ""),
+        "wait" => $"{st.Ms / 1000.0:0.#} s",
+        _ => st.Action,
+    };
 
     private void UpdateButtons()
     {
@@ -90,11 +100,22 @@ public partial class ActionsView : UserControl
         DeleteButton.IsEnabled = has;
     }
 
+    /// <summary>Was ein Makro aufrufen kann: eingebaute Aktionen, eigene Aktionen und Sendertasten.</summary>
+    private List<(string Id, string Label)> MacroChoices()
+    {
+        string T(string de, string en) => Strings.Language == "en" ? en : de;
+        var list = new List<(string Id, string Label)>();
+        list.AddRange(BuiltinActions.All.Select(b => (b.Id, T(b.De, b.En))));
+        list.AddRange(_core!.Actions.Items.Select(a => (a.Id, (a.Kind == ActionKind.Macro ? T("Makro: ", "Macro: ") : "") + a.Name)));
+        list.AddRange(_core.Radio.Stations.Select(st => ("radio.play." + st.Id, T("Radio: ", "Radio: ") + st.Name)));
+        return list;
+    }
+
     private async Task EditAsync(UserAction? existing)
     {
         if (_core == null || Owner == null) return;
         var locked = existing != null && (UsedBy?.Invoke("pc:" + existing.Id).Count ?? 0) > 0;
-        var dialog = new ActionEditWindow(_core.Actions, existing, locked);
+        var dialog = new ActionEditWindow(_core.Actions, existing, locked, null, MacroChoices());
         await dialog.ShowDialog<UserAction?>(Owner);
     }
 
@@ -110,7 +131,7 @@ public partial class ActionsView : UserControl
         if (_core == null || Owner == null || ActionList.SelectedItem is not ActionRow row) return;
         var source = _core.Actions.Find(row.Id);
         if (source == null) return;
-        var dialog = new ActionEditWindow(_core.Actions, null, false, source);
+        var dialog = new ActionEditWindow(_core.Actions, null, false, source, MacroChoices());
         await dialog.ShowDialog<UserAction?>(Owner);
     }
 

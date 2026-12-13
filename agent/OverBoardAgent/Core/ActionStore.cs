@@ -10,6 +10,26 @@ public enum ActionKind
     Open,
     /// <summary>Tastenkombination senden, z. B. Win+Shift+S.</summary>
     Keys,
+    /// <summary>Makro: mehrere Schritte nacheinander (PC-Aktionen, Home Assistant, Warten).</summary>
+    Macro,
+}
+
+/// <summary>Ein Schritt eines Makros. Type: "pc" (Aktion mit Kennung), "ha" (Home-Assistant-Entität schalten), "wait" (Pause).</summary>
+public sealed class MacroStep
+{
+    public string Type { get; set; } = "pc";
+    /// <summary>pc: Kennung der Aktion ohne "pc:" (eingebaut, eigene oder Sendertaste).</summary>
+    public string Action { get; set; } = "";
+    /// <summary>ha: Entität, z. B. light.burotisch.</summary>
+    public string Entity { get; set; } = "";
+    /// <summary>ha: turn_on, turn_off oder toggle.</summary>
+    public string Service { get; set; } = "toggle";
+    /// <summary>ha, nur beim Einschalten von Lichtern: Helligkeit in Prozent (leer = unverändert).</summary>
+    public int? Brightness { get; set; }
+    /// <summary>wait: Pause in Millisekunden.</summary>
+    public int Ms { get; set; } = 500;
+
+    public MacroStep Clone() => new() { Type = Type, Action = Action, Entity = Entity, Service = Service, Brightness = Brightness, Ms = Ms };
 }
 
 /// <summary>Eine selbst definierte Aktion. Das Gerät ruft sie nur über die Kennung auf (pc:&lt;Kennung&gt;).</summary>
@@ -21,6 +41,8 @@ public sealed class UserAction
     public string Target { get; set; } = "";
     public string Arguments { get; set; } = "";
     public string Keys { get; set; } = "";
+    /// <summary>Nur bei Makros: die Schritte in ihrer Reihenfolge.</summary>
+    public List<MacroStep> Steps { get; set; } = [];
 }
 
 /// <summary>Speichert die Aktionen in %APPDATA%\OverBoardAgent\actions.json.</summary>
@@ -104,18 +126,35 @@ public sealed partial class ActionStore
         Changed?.Invoke();
     }
 
+    // Einträge, die diese Version nicht versteht (zum Beispiel eine neuere Art von Aktion): bleiben beim Speichern erhalten
+    private readonly List<JsonElement> _unreadable = [];
+
     private void Load()
     {
         try
         {
             if (!File.Exists(_path)) return;
-            var loaded = JsonSerializer.Deserialize<List<UserAction>>(File.ReadAllText(_path), Json);
-            if (loaded != null) _items.AddRange(loaded.Where(a => IsValidId(a.Id) && !IsReserved(a.Id)));
+            // Jeder Eintrag für sich: ein unbekannter darf nicht die ganze Liste kosten
+            foreach (var element in JsonSerializer.Deserialize<List<JsonElement>>(File.ReadAllText(_path), Json) ?? [])
+            {
+                try
+                {
+                    var action = element.Deserialize<UserAction>(Json);
+                    if (action != null && IsValidId(action.Id) && !IsReserved(action.Id)) _items.Add(action);
+                }
+                catch (JsonException ex)
+                {
+                    _unreadable.Add(element.Clone());
+                    Log.Warn($"Aktion nicht lesbar, wird übersprungen: {ex.Message}");
+                }
+            }
             Log.Info($"{_items.Count} Aktionen geladen");
         }
         catch (Exception ex)
         {
             Log.Warn($"actions.json nicht lesbar: {ex.Message}");
+            // Die Datei beiseite legen, bevor das nächste Speichern sie überschreibt
+            try { File.Copy(_path, _path + ".defekt", true); } catch { /* egal */ }
         }
     }
 
@@ -124,11 +163,17 @@ public sealed partial class ActionStore
         try
         {
             Directory.CreateDirectory(Settings.DataDir);
-            File.WriteAllText(_path, JsonSerializer.Serialize(_items, Json));
+            var all = _items.Select(a => JsonSerializer.SerializeToElement(a, Json))
+                .Concat(_unreadable.Where(u => !_items.Any(a => HasId(u, a.Id))));
+            File.WriteAllText(_path, JsonSerializer.Serialize(all.ToList(), Json));
         }
         catch (Exception ex)
         {
             Log.Error($"actions.json nicht speicherbar: {ex.Message}");
         }
     }
+
+    private static bool HasId(JsonElement element, string id) =>
+        element.ValueKind == JsonValueKind.Object && element.EnumerateObject()
+            .Any(p => p.Name.Equals("id", StringComparison.OrdinalIgnoreCase) && p.Value.ValueKind == JsonValueKind.String && p.Value.GetString() == id);
 }
