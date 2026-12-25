@@ -118,7 +118,7 @@ public partial class EditorWindow : Window
         };
 
         _pcRedraw.Tick += (_, _) => { _pcRedraw.Stop(); Rebuild(); };
-        _chartTimer.Tick += (_, _) => TickCharts();
+        _chartTimer.Tick += (_, _) => { TickCharts(); RebuildIfStale(); };
         _chartTimer.Start();
         _core.Platform.StateChanged += OnPcStateChanged;
         _valuesTimer.Tick += async (_, _) => await RefreshValuesAsync();
@@ -960,9 +960,22 @@ public partial class EditorWindow : Window
         if (redraw && !_pcRedraw.IsEnabled) _pcRedraw.Start();
     }
 
+    // Eine Vorschau, die niemand sieht, wird nicht gebaut: bei minimiertem Fenster hält Avalonia jede neue samt allen
+    // Elementen fest (über Tage viele Gigabyte). Es wird nur gemerkt, dass neu zu zeichnen ist; der Sekundentakt holt es nach.
+    private bool _previewStale;
+
+    private bool PreviewVisible => WindowState != WindowState.Minimized && _core?.Platform.IsAway != true && Host.IsEffectivelyVisible;
+
+    private void RebuildIfStale()
+    {
+        if (_previewStale && PreviewVisible) Rebuild();
+    }
+
     private void Rebuild()
     {
         if (_cfg.Pages.Count == 0) return;
+        if (!PreviewVisible) { _previewStale = true; return; }
+        _previewStale = false;
         var demo = DemoBox.IsChecked == true;
         var options = new PreviewOptions { Page = _page, Selected = demo ? null : _sel, ShowGrid = !demo, Ghost = _ghost, GhostValid = _ghostValid, States = CurrentStates(), Calendar = _core?.CalendarLines.Count > 0 || Settings.CalendarUrl.Length > 0 ? _core?.CalendarLines : null,
             Radio = _core?.Radio.CurrentStation is { } rs ? (rs.Name, _core.Radio.Title, _core.Radio.Playing) : null };
